@@ -122,7 +122,25 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       setError('Błąd odczytu projektów: '+(e.message||''));
     }finally{setFetching(false);}
   }
-  useEffect(()=>{setError('');setMessage('');setRuns([]);setActive('');reload();},[orgId,selectedCase]);
+  async function refreshUsage(){
+    if(!orgId)return;
+    const d=new Date();const month=new Date(Date.UTC(d.getFullYear(),d.getMonth(),1)).toISOString();
+    const {data,error:e}=await db.from('ai_usage_events').select('id,run_id,stage_key,model,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,estimated_cost_usd,estimate_available').eq('organization_id',orgId).gte('created_at',month).order('created_at',{ascending:false}).limit(1000);
+    if(e){setError('Nie można odczytać zużycia AI: '+e.message);return;}
+    setUsage(data||[]);
+  }
+  async function refreshRevisions(runId=active){
+    if(!runId){setRevisions([]);return;}
+    const {data,error:e}=await db.from('ai_draft_revisions').select('id,original_excerpt,instruction,replacement,state,created_at').eq('run_id',runId).order('created_at',{ascending:false}).limit(40);
+    if(e){setError('Nie można odczytać poprawek: '+e.message);return;}
+    setRevisions(data||[]);
+  }
+  useEffect(()=>{setError('');setMessage('');setRuns([]);setActive('');setContextText('');setContextSources('');setContextReady(false);reload();refreshUsage();
+    let valid=true;
+    if(orgId&&selectedCase)db.from('ai_case_context').select('context_text,cited_sources').eq('organization_id',orgId).eq('case_id',selectedCase).maybeSingle().then(({data})=>{if(valid){setContextText(data?.context_text||'');setContextSources(data?.cited_sources||'');setContextReady(!!data);}});
+    return()=>{valid=false};
+  },[orgId,selectedCase]);
+  useEffect(()=>{setApproved([]);setExcerpt('');setEditNote('');refreshRevisions(active);},[active]);
   async function start(e){
     e.preventDefault();
     setError('');setMessage('');
@@ -135,14 +153,14 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     try{
       const res=await db.from('ai_draft_runs').insert({
         organization_id:orgId,case_id:selectedCase,created_by:userId,
-        document_type:kind,instructions:instructions.trim(),source_text:source.trim(),
+        workflow_version:2,mode,document_type:kind,instructions:instructions.trim(),source_text:source.trim(),
         verified_sources:providedRefs.trim(),external_processing_consent:true
       }).select('id').single();
       if(res.error)throw res.error;
       await reload();
       setActive(res.data.id);
-      setDetail('analyst');
-      setMessage('Opracowanie zapisane. Uruchom Analityka akt, aby rozpocząć.');
+      setDetail('drafter');
+      setMessage('Nowe opracowanie zapisane. Uruchom Legal Expert.');
     }catch(e){setError(e.message||'Nie udało się utworzyć opracowania.');}
     finally{setBusy(false);}
   }
@@ -151,23 +169,44 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setError('');setMessage('');setBusy(true);
     const idx=current.next_stage;
     try{
-      const response=await db.functions.invoke('lexgo-ai',{body:{action:'run-stage',id:current.id}});
-      if(response.error||!response.data?.ok){
-        throw Error(ISSUES[response.data?.error]||response.data?.error||response.error?.message||'Błąd agenta');
-      }
-      await reload();
-      setDetail(AGENTS[idx]?.id||'reviewer');
-      setMessage(names(idx)+' zakończył pracę. Wynik wymaga przeglądu przez prawnika.');
-    }catch(e){setError(e.message||'Nie udało się uruchomić agenta.');await reload();}
+      const response=await invoke(db,{action:'run-stage',id:current.id});
+      await reload();await refreshUsage();
+      setDetail(stages[idx]?.id||'drafter');
+      setMessage(names(idx,current)+' zakończył pracę. Szacunkowy koszt etapu: '+money(response.usage?.estimated_cost_usd)+'.');
+    }catch(e){setError(e.message||'Nie udało się uruchomić agenta.');await reload();await refreshUsage();}
     finally{setBusy(false);}
   }
   async function copyText(){
     if(!current)return;
-    try{await navigator.clipboard.writeText(plainText(current));setMessage('Projekt skopiowano do schowka.');}
+    try{await navigator.clipboard.writeText(draftExport(current,applied));setMessage('Projekt skopiowano do schowka.');}
     catch{setError('Nie udało się skopiować. Skorzystaj z eksportu TXT.');}
   }
   const stageResults=current?.responses||{};
   const nextIdx=current?.next_stage??0;
+  async function saveContext(){
+    if(!canManage||busy||!selectedCase)return;
+    setError('');setBusy(true);
+    try{
+      const {error:e}=await db.from('ai_case_context').upsert({case_id:selectedCase,organization_id:orgId,context_text:contextText.trim(),cited_sources:contextSources.trim(),updated_by:userId,updated_at:new Date().toISOString()},{onConflict:'case_id'});
+      if(e)throw e;setContextReady(true);setMessage('Zapisano fikcyjny opis sprawy do ponownego użycia. Nic nie wysłano do AI.');
+    }catch(e){setError(e.message||'Nie udało się zapisać opisu sprawy.');}
+    finally{setBusy(false);}
+  }
+  async function revise(e){
+    e.preventDefault();if(!current||busy)return;
+    setError('');setMessage('');setBusy(true);
+    try{
+      const result=await invoke(db,{action:'revise',id:current.id,excerpt,instruction:editNote});
+      await refreshRevisions(current.id);await refreshUsage();setEditNote('');
+      setMessage('Zapisano propozycję poprawki. Szacunkowy koszt: '+money(result.usage?.estimated_cost_usd)+'. Zaznacz poprawkę do podglądu.');
+    }catch(e){setError(e.message||'Nie udało się poprawić fragmentu.');await refreshRevisions(current.id);await refreshUsage();}
+    finally{setBusy(false);}
+  }
+  function selectDraftText(){
+    const txt=String(window.getSelection?.()?.toString()||'').trim();
+    if(txt.length>=30&&txt.length<=3000&&current?.responses?.drafter?.content?.includes(txt)){setExcerpt(txt);setMessage('Wstawiono zaznaczenie do formularza poprawki.');}
+    else setError('Zaznacz 30–3000 znaków w projekcie lub wklej fragment ręcznie.');
+  }
   return <div className="ai-root">
     <div className="ai-hero">
       <div><span className="lx-overline">LEXGO LEGAL WRITER</span><h2>Pięciu agentów. Jeden projekt pisma.</h2>
