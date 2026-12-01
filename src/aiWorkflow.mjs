@@ -1,0 +1,66 @@
+export const LEGACY_STAGES=[
+ {id:'analyst',label:'Analityk akt',description:'Fakty, chronologia i dowody'},
+ {id:'researcher',label:'Researcher prawny',description:'Propozycje źródeł do sprawdzenia'},
+ {id:'strategist',label:'Strateg procesowy',description:'Strategia, zarzuty i ryzyka'},
+ {id:'drafter',label:'Redaktor prawny',description:'Roboczy projekt pisma'},
+ {id:'reviewer',label:'Kontroler jakości',description:'Weryfikacja projektu'}
+];
+export const MODE_STAGES={
+ fast:[{id:'drafter',label:'Legal Expert',description:'Projekt i checklista (1 wywołanie)'}],
+ standard:[
+  {id:'drafter',label:'Legal Expert',description:'Pełny projekt pisma'},
+  {id:'reviewer',label:'Legal Reviewer',description:'Niezależna kontrola projektu'}
+ ],
+ deep:[
+  {id:'drafter',label:'Legal Expert — DEEP',description:'Rozbudowana analiza i projekt'},
+  {id:'reviewer',label:'Legal Reviewer — DEEP',description:'Rozszerzona kontrola argumentów i źródeł'}
+ ]
+};
+export const MODES=[
+ {id:'fast',title:'FAST',subtitle:'Proste pisma · 1 agent'},
+ {id:'standard',title:'STANDARD',subtitle:'Pisma procesowe · 2 agenty'},
+ {id:'deep',title:'DEEP',subtitle:'Sprawy złożone · 2 agenty'}
+];
+export function stagesFor(run){
+ return Number(run?.workflow_version||1)===1?LEGACY_STAGES:
+  (MODE_STAGES[run?.mode]||MODE_STAGES.standard);
+}
+export function summaryUsage(rows=[]){
+ return rows.reduce((a,r)=>({
+  count:a.count+1,
+  input:a.input+Number(r.input_tokens||0),
+  cached:a.cached+Number(r.cached_input_tokens||0),
+  output:a.output+Number(r.output_tokens||0),
+  usd:a.usd+Number(r.estimated_cost_usd||0),
+  unknown:a.unknown+(!r.estimate_available?1:0)
+ }),{count:0,input:0,cached:0,output:0,usd:0,unknown:0});
+}
+export function patchDraft(draft,revisions=[]){
+ let text=String(draft||'');
+ const applied=[];
+ const skipped=[];
+ for(const r of revisions){
+  if(r.state!=='complete'||!r.replacement){skipped.push(r.id);continue;}
+  const old=String(r.original_excerpt||'');
+  if(!old||text.split(old).length!==2){skipped.push(r.id);continue;}
+  text=text.replace(old,String(r.replacement));
+  applied.push(r.id);
+ }
+ return {text,applied,skipped};
+}
+export function draftExport(run,revisions=[]){
+ const base=String(run?.responses?.drafter?.content||'');
+ const amended=patchDraft(base,revisions);
+ let text='LEXGO AI — ROBOCZY PROJEKT DO WERYFIKACJI PRZEZ PRAWNIKA\n\n'+amended.text;
+ const check=run?.responses?.reviewer;
+ if(check){
+  text+='\n\n=== RAPORT KONTROLI (DOTYCZY PIERWOTNEJ WERSJI) ===\n'+String(check.content||'');
+  if(Array.isArray(check.required_verification))
+    text+='\n\nDO WERYFIKACJI:\n'+check.required_verification.map(x=>'- '+x).join('\n');
+ }
+ if(amended.applied.length){
+  text+='\n\n=== INFORMACJA O ZMIANACH ===\nZastosowano '+amended.applied.length+
+   ' propozycji redakcji fragmentów. Po zmianach wymagany jest ponowny przegląd pisma przez prawnika.';
+ }
+ return text;
+}
