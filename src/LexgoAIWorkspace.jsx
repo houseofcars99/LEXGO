@@ -296,10 +296,37 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               {stageResults[detail].required_verification?.length>0&&<div className="ai-issues"><b>Do weryfikacji przez prawnika</b>{stageResults[detail].required_verification.map((issue,i)=><p key={i}>• {issue}</p>)}</div>}
             </>:<p className="ai-empty">Agent nie został jeszcze uruchomiony.</p>}
           </div>
-          {stageResults.drafter&&<div className="ai-export">
-            <button className="lx-btn" onClick={copyText}><Copy size={15}/> Kopiuj projekt</button>
-            <button className="lx-btn" onClick={()=>exportText(plainText(current),'lexgo-projekt-pisma.txt')}><FileDown size={15}/> Eksport TXT</button>
-          </div>}
+          <div className="ai-costbox">
+            <b>Zużycie opracowania: {money(thisRunUsage.usd)}</b>
+            <small>{plNum(thisRunUsage.input)} tokenów wejścia · {plNum(thisRunUsage.cached)} cache · {plNum(thisRunUsage.output)} wyjścia ({plNum(thisRunUsage.reasoning)} rozumowania).</small>
+            {usage.filter(u=>u.run_id===current.id).map(u=><div className="ai-costrow" key={u.id}><span>{u.stage_key} · {u.model}</span><b>{money(u.estimated_cost_usd)}</b></div>)}
+            <small>Szacunkowe koszty standardowego API, nie faktura. Wywołania sprzed aktualizacji nie mają pomiaru.</small>
+          </div>
+          {stageResults.drafter&&<>
+            {current.state==='complete'&&<div className="ai-revision">
+              <h3><Pencil size={16}/> Popraw tylko fragment projektu</h3>
+              <p>Zaznacz tekst w projekcie powyżej albo wklej dokładny fragment. AI zmieni wyłącznie ten fragment, bez ponownego generowania całego pisma.</p>
+              <button type="button" className="lx-btn" onClick={selectDraftText} disabled={busy}>Użyj zaznaczenia z projektu</button>
+              <form className="ai-form" onSubmit={revise}>
+                <label>Oryginalny fragment<textarea rows={4} maxLength={3000} value={excerpt} onChange={e=>setExcerpt(e.target.value)} required/></label>
+                <label>Polecenie poprawki<textarea rows={3} maxLength={1500} value={editNote} onChange={e=>setEditNote(e.target.value)} placeholder="Np. rozwiń zarzut nieuprawdopodobnienia roszczenia bez dodawania nowych faktów." required/></label>
+                <button type="submit" className="lx-btn primary" disabled={busy||!config.configured||excerpt.trim().length<30||editNote.trim().length<10}><Pencil size={15}/> {busy?'Przetwarzanie…':'Zaproponuj zmianę fragmentu'}</button>
+              </form>
+              {revisions.filter(r=>r.state==='complete').map(r=><label className="ai-revisionitem" key={r.id}>
+                <input type="checkbox" checked={approved.includes(r.id)} onChange={e=>setApproved(old=>e.target.checked?[...old,r.id]:old.filter(x=>x!==r.id))}/>
+                <span><b>Uwzględnij w podglądzie: {r.instruction}</b><small>{r.replacement}</small></span>
+              </label>)}
+              {!!approved.length&&<div className="ai-issues">
+                <b>Projekt po poprawkach: zastosowano {revisionPreview.applied.length}, pominięto {revisionPreview.skipped.length}</b>
+                <pre>{revisionPreview.text}</pre>
+                <p>Kontroler sprawdzał oryginalną wersję. Poprawiona wersja wymaga ponownego przeglądu przez prawnika.</p>
+              </div>}
+            </div>}
+            <div className="ai-export">
+              <button className="lx-btn" onClick={copyText}><Copy size={15}/> Kopiuj projekt</button>
+              <button className="lx-btn" onClick={()=>exportText(draftExport(current,applied),'lexgo-projekt-pisma.txt')}><FileDown size={15}/> Eksport TXT</button>
+            </div>
+          </>}
         </>}
       </section>
     </div>
