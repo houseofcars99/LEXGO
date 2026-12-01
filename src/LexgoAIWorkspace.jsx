@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle } from 'lucide-react';
+import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save } from 'lucide-react';
+import {stagesFor,MODES,summaryUsage,patchDraft,draftExport} from './aiWorkflow.mjs';
 import './lexgoAI.css';
 
 const AGENTS=[
@@ -16,6 +17,13 @@ const TYPES=[
 ];
 const ISSUES={
   AI_NOT_CONFIGURED:'Zespół AI nie został jeszcze aktywowany po stronie serwera.',
+  AI_INSUFFICIENT_QUOTA:'Brak środków na koncie OpenAI API — doładuj konto API.',
+  AI_PROVIDER_BAD_REQUEST:'Dostawca odrzucił żądanie. Sprawdź model i uprawnienia.',
+  AI_MODEL_UNAVAILABLE:'Wybrany model nie jest dostępny dla tego projektu API.',
+  AI_INCOMPLETE_RESPONSE:'Odpowiedź modelu nie została ukończona w limicie tokenów.',
+  AI_USAGE_WRITE_FAILED:'Nie udało się zapisać danych o zużyciu tokenów.',
+  REVISION_HOURLY_LIMIT:'Limit bezpieczeństwa: 10 poprawek fragmentów na godzinę.',
+  INVALID_REVISION_REQUEST:'Wklej dokładny fragment oryginału (30–3000 znaków) i instrukcję poprawki.',
   AI_RATE_LIMIT:'Dostawca AI ograniczył liczbę wywołań. Spróbuj ponownie później.',
   HOURLY_LIMIT_REACHED:'Limit bezpieczeństwa: maksymalnie trzy rozpoczęte opracowania na godzinę.',
   AI_PROVIDER_AUTH:'Klucz API dostawcy jest nieprawidłowy lub nie ma dostępu do modelu.',
@@ -25,7 +33,18 @@ const ISSUES={
   ALREADY_RUNNING:'Ten etap już jest wykonywany.',
   AUTH_REQUIRED:'Sesja wygasła. Zaloguj się ponownie.'
 };
-const names=(row)=>AGENTS[row]?.label||'Agent';
+const names=(row,run)=>stagesFor(run)[row]?.label||'Agent';
+const money=v=>'$'+Number(v||0).toFixed(4);
+const plNum=v=>Number(v||0).toLocaleString('pl-PL');
+async function invoke(db,body){
+  const {data,error}=await db.functions.invoke('lexgo-ai',{body});
+  if(error||!data?.ok){
+    let code=data?.error;
+    if(!code&&error?.context?.json){try{code=(await error.context.json()).error;}catch{}}
+    throw Error(ISSUES[code]||code||error?.message||'Nie można połączyć się z serwerem AI.');
+  }
+  return data;
+}
 const validCase=(cases,id)=>cases.some(c=>c.id===id);
 function exportText(text,filename){
   const blob=new Blob([text],{type:'text/plain;charset=utf-8'});
@@ -41,9 +60,10 @@ function plainText(run) {
   return header+main+(check?'\n\n=== KONTROLA JAKOŚCI ===\n'+check.content+
     '\n\nSPRAWY DO WERYFIKACJI:\n'+check.required_verification.map(x=>'- '+x).join('\n'):'');
 }
-export default function LexgoAIWorkspace({db,orgId,cases,userId}){
+export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}){
   const [selectedCase,setSelectedCase]=useState('');
   const [kind,setKind]=useState('pismo_procesowe');
+  const [mode,setMode]=useState('standard');
   const [instructions,setInstructions]=useState('');
   const [source,setSource]=useState('');
   const [providedRefs,setProvidedRefs]=useState('');
@@ -54,10 +74,23 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId}){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
-  const [detail,setDetail]=useState('analyst');
+  const [detail,setDetail]=useState('drafter');
+  const [usage,setUsage]=useState([]);
+  const [contextText,setContextText]=useState('');
+  const [contextSources,setContextSources]=useState('');
+  const [contextReady,setContextReady]=useState(false);
+  const [revisions,setRevisions]=useState([]);
+  const [approved,setApproved]=useState([]);
+  const [excerpt,setExcerpt]=useState('');
+  const [editNote,setEditNote]=useState('');
   const [fetching,setFetching]=useState(false);
   const current=useMemo(()=>runs.find(r=>r.id===active),[runs,active]);
   const chosenCase=cases.find(c=>c.id===selectedCase);
+  const stages=stagesFor(current);
+  const monthly=useMemo(()=>summaryUsage(usage),[usage]);
+  const thisRunUsage=useMemo(()=>summaryUsage(usage.filter(u=>u.run_id===active)),[usage,active]);
+  const applied=useMemo(()=>revisions.filter(r=>approved.includes(r.id)),[revisions,approved]);
+  const revisionPreview=useMemo(()=>patchDraft(current?.responses?.drafter?.content||'',applied),[current?.responses?.drafter?.content,applied]);
 
   useEffect(()=>{
     setSelectedCase(old=>validCase(cases,old)?old:(cases[0]?.id||''));
@@ -65,11 +98,10 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId}){
   useEffect(()=>{
     let valid=true;
     setConfig({loading:true,configured:false,model:null});
-    db.functions.invoke('lexgo-ai',{body:{action:'status'}})
-      .then(({data,error})=>{
+    invoke(db,{action:'status'})
+      .then(data=>{
         if(!valid)return;
-        if(error||!data?.ok)throw Error('Nie można połączyć się z serwerem LEXGO AI.');
-        setConfig({loading:false,configured:Boolean(data.configured),model:data.model||null});
+        setConfig({loading:false,configured:Boolean(data.configured),model:data.model||null,models:data.models||null});
       })
       .catch(()=>{if(valid)setConfig({loading:false,configured:false,model:null});});
     return()=>{valid=false};
@@ -80,7 +112,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId}){
     setFetching(true);
     try{
       const res=await db.from('ai_draft_runs').select(
-        'id,organization_id,case_id,created_by,document_type,instructions,created_at,state,next_stage,active_stage,responses,last_error_code'
+        'id,organization_id,case_id,created_by,document_type,instructions,mode,workflow_version,created_at,state,next_stage,active_stage,responses,last_error_code'
       ).eq('organization_id',orgId).eq('case_id',selectedCase)
         .order('created_at',{ascending:false}).limit(20);
       if(res.error)throw res.error;
