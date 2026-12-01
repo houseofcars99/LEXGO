@@ -209,33 +209,38 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   }
   return <div className="ai-root">
     <div className="ai-hero">
-      <div><span className="lx-overline">LEXGO LEGAL WRITER</span><h2>Pięciu agentów. Jeden projekt pisma.</h2>
-        <p>Od analizy akt po kontrolę jakości — każdy etap jest osobno widoczny i wymaga uruchomienia przez prawnika.</p></div>
+      <div><span className="lx-overline">LEXGO LEGAL WRITER 2.0</span><h2>Dwa agenty. Trzy tryby. Kontrola kosztów.</h2>
+        <p>FAST: jedno wywołanie · STANDARD: autor i recenzent · DEEP: pełniejsza analiza i recenzja. Stare projekty pozostają dostępne.</p></div>
       <BrainCircuit size={33}/>
     </div>
     <div className="ai-warning"><AlertTriangle size={19}/>
       <div><b>Wersja Alpha — wyłącznie fikcyjne kazusy.</b>
         <div>Nie umieszczaj rzeczywistych akt ani danych klientów. Dokumenty ze spraw nie są automatycznie przekazywane do AI. Research prawny nie jest jeszcze połączony z ELI, SAOS ani bazami orzeczeń; nie traktuj wygenerowanych źródeł jako zweryfikowanych.</div>
       </div></div>
-    <div className="ai-flow">{AGENTS.map((a,i)=><div className="ai-agent" key={a.id}>
-      <span className="ai-agent-no">{String(i+1).padStart(2,'0')}</span><a.icon size={19}/>
-      <b>{a.label}</b><small>{a.description}</small>
-    </div>)}</div>
+    <div className="ai-flow ai-flow-v2">
+      <div className="ai-agent"><PenLine size={20}/><b>Legal Expert</b><small>Analiza prawna i przygotowanie projektu</small></div>
+      <div className="ai-agent"><ShieldCheck size={20}/><b>Legal Reviewer</b><small>Niezależna kontrola w trybach STANDARD i DEEP</small></div>
+      <div className="ai-agent"><DollarSign size={20}/><b>Zużycie i koszty</b><small>Tokeny każdego etapu i szacunkowe USD</small></div>
+    </div>
     <div className="ai-config">
-      <div><b>Silnik AI: Premium API</b><p>{config.loading?'Sprawdzanie dostępności…':config.configured?'Połączenie skonfigurowane. Model: '+config.model:'Zewnętrzny model nie został jeszcze włączony w ustawieniach serwera. Interfejs i baza są przygotowane.'}</p></div>
+      <div><b>LEXGO AI · dynamiczne modele</b><p>{config.loading?'Sprawdzanie dostępności…':config.configured?
+      'Skonfigurowano. FAST: '+(config.models?.fast||'—')+' · STANDARD: '+(config.models?.standard||config.model)+' · DEEP: '+(config.models?.deep||'—'):
+      'Zewnętrzny model nie został jeszcze włączony w ustawieniach serwera.'}</p></div>
       <span className={config.configured?'ai-dot good':'ai-dot'}>{config.configured?'Skonfigurowano':'Wymagana konfiguracja'}</span>
     </div>
+    <div className="ai-costline"><DollarSign size={17}/><div><b>Koszt API w bieżącym miesiącu (widoczne sprawy): {money(monthly.usd)}</b><small>{plNum(monthly.input)} tokenów wejścia · {plNum(monthly.cached)} z cache · {plNum(monthly.output)} wyjścia · {monthly.count} wywołań. Szacunek standardowego cennika API, nie faktura ani twardy limit.</small></div></div>
     <div className="ai-columns">
       <section className="ai-panel">
         <h3>Nowe opracowanie</h3>
         <form className="ai-form" onSubmit={start}>
-          <label>Sprawa<select value={selectedCase} onChange={e=>{setSelectedCase(e.target.value);setDetail('analyst');}} required>
+          <label>Sprawa<select value={selectedCase} onChange={e=>{setSelectedCase(e.target.value);setDetail('drafter');}} required>
             {!cases.length&&<option value="">Brak przydzielonych spraw</option>}
             {cases.map(c=><option key={c.id} value={c.id}>{c.case_number||c.title} · {c.title}</option>)}
           </select></label>
           <label>Rodzaj pisma<select value={kind} onChange={e=>setKind(e.target.value)}>
             {TYPES.map(([key,label])=><option key={key} value={key}>{label}</option>)}
           </select></label>
+          <div className="ai-modes">{MODES.map(m=><button type="button" className={"ai-mode "+(mode===m.id?"selected":"")} key={m.id} onClick={()=>setMode(m.id)}><b>{m.title}</b><small>{m.subtitle}</small></button>)}</div>
           <label>Cel i instrukcje<textarea rows={3} maxLength={3000} value={instructions} onChange={e=>setInstructions(e.target.value)}
             placeholder="Np. sporządź zażalenie na postanowienie o zabezpieczeniu, wskaż brak uprawdopodobnienia roszczenia…" required/></label>
           <label>Stan faktyczny i materiał testowy<textarea rows={8} maxLength={20000} value={source} onChange={e=>setSource(e.target.value)}
@@ -248,19 +253,28 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
         </form>
+        <div className="ai-casebox"><h3><Save size={16}/> Opis sprawy do ponownego użycia</h3>
+          <p>Ręcznie zatwierdzony materiał fikcyjny, przechowywany przy sprawie. Nie jest automatycznie wysyłany do AI.</p>
+          {canManage?<>
+            <textarea rows={5} maxLength={20000} value={contextText} onChange={e=>setContextText(e.target.value)} placeholder="Wspólny fikcyjny opis sprawy do wykorzystania w kolejnych pismach."/>
+            <textarea rows={2} maxLength={4000} value={contextSources} onChange={e=>setContextSources(e.target.value)} placeholder="Źródła i dowody (do weryfikacji)"/>
+            <button type="button" className="lx-btn" disabled={busy||contextText.trim().length<30} onClick={saveContext}><Save size={15}/> Zapisz opis</button>
+          </>:<p>Opis sprawy może edytować administrator kancelarii.</p>}
+          {contextReady&&<button type="button" className="lx-btn" onClick={()=>{setSource(contextText);setProvidedRefs(contextSources);setMessage("Wstawiono opis do formularza. Sprawdź go przed uruchomieniem AI.");}}><Copy size={15}/> Użyj w nowym projekcie</button>}
+        </div>
       </section>
       <section className="ai-panel">
         <div className="ai-panelhead"><h3>Projekty i agenci</h3><button className="lx-btn" disabled={fetching||busy} onClick={reload}><RefreshCcw size={15}/></button></div>
         {!!error&&<p className="lx-error" role="alert">{error}</p>}
         {!!message&&<p className="lx-success" role="status">{message}</p>}
         {!!runs.length&&<label className="ai-run-label">Zapisane opracowania
-          <select value={active} onChange={e=>{setActive(e.target.value);setDetail('analyst');}}>
-            {runs.map(r=><option key={r.id} value={r.id}>{TYPES.find(t=>t[0]===r.document_type)?.[1]||r.document_type} · {new Date(r.created_at).toLocaleString('pl-PL')}</option>)}
+          <select value={active} onChange={e=>{setActive(e.target.value);setDetail('drafter');}}>
+            {runs.map(r=><option key={r.id} value={r.id}>{Number(r.workflow_version||1)===1?'LEGACY · ':((r.mode||'standard').toUpperCase()+' · ')}{TYPES.find(t=>t[0]===r.document_type)?.[1]||r.document_type} · {new Date(r.created_at).toLocaleString('pl-PL')}</option>)}
           </select></label>}
         {!current?<div className="ai-empty">Nie ma jeszcze opracowania w tej sprawie. Wypełnij formularz po lewej stronie.</div>:<>
-          <div className="ai-runstate"><span>{current.state==='complete'?'Przegląd 5/5 zakończony':'Etap '+Math.min(nextIdx+1,5)+'/5'}</span>
+          <div className="ai-runstate"><span>{current.state==='complete'?'Etapy ukończone ('+stages.length+'/'+stages.length+')':'Etap '+Math.min(nextIdx+1,stages.length)+'/'+stages.length}</span>
             <b>{current.state==='running'?'W trakcie':current.state==='error'?'Błąd etapu':current.state==='complete'?'Projekt do akceptacji':'Gotowy do uruchomienia'}</b></div>
-          <div className="ai-agentlist">{AGENTS.map((a,i)=>{
+          <div className="ai-agentlist">{stages.map((a,i)=>{
             const finished=!!stageResults[a.id];
             return <button className={'ai-step '+(detail===a.id?'selected':'')} key={a.id}
               onClick={()=>setDetail(a.id)} disabled={i>nextIdx&&!finished}>
@@ -270,11 +284,11 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           })}</div>
           {current.state!=='complete'&&<button className="lx-btn primary ai-runbutton" disabled={busy||!config.configured||current.state==='running'} onClick={next}>
             {busy?<LoaderCircle size={17}/>:<BrainCircuit size={17}/>}
-            {busy?'Agent pracuje…':current.state==='error'?'Ponów: '+names(nextIdx):'Uruchom: '+names(nextIdx)}
+            {busy?'Agent pracuje…':current.state==='error'?'Ponów: '+names(nextIdx,current):'Uruchom: '+names(nextIdx,current)}
           </button>}
           {current.last_error_code&&<p className="lx-error">{ISSUES[current.last_error_code]||current.last_error_code}</p>}
           <div className="ai-output">
-            <h3>{AGENTS.find(a=>a.id===detail)?.label||'Wynik'}</h3>
+            <h3>{stages.find(a=>a.id===detail)?.label||'Wynik'}</h3>
             {stageResults[detail]?<>
               <h4>{stageResults[detail].heading}</h4>
               <pre>{stageResults[detail].content}</pre>
