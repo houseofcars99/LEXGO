@@ -90,6 +90,20 @@ export default function TeamWorkspace({db,orgId,members,userId,admin,onReload,on
   }catch(e){setError(e.message);}
   finally{setBusy(false);}
  }
+ async function removeMember(m){
+  if(!admin||m.role==='admin'||m.user_id===userId||busy)return;
+  if(!window.confirm('Usunąć '+nameFor(m,profiles)+' z zespołu? Osoba straci dostęp do kancelarii, a jej zadania staną się nieprzypisane.'))return;
+  setBusy(true);setError('');setMessage('');
+  try{
+   const {error:e}=await db.rpc('remove_team_member',{
+    p_organization_id:orgId,p_user_id:m.user_id
+   });
+   if(e)throw e;
+   setMessage('Usunięto pracownika z kancelarii. Jego poprzednie zadania pozostały w rejestrze bez przydziału.');
+   await onReload?.();await refresh();
+  }catch(e){setError(e.message);}
+  finally{setBusy(false);}
+ }
  async function copyLink(){
   try{await navigator.clipboard.writeText(createdLink);setMessage('Skopiowano link zaproszenia.');}
   catch{setError('Przeglądarka zablokowała kopiowanie. Zaznacz link i skopiuj go ręcznie.');}
@@ -126,6 +140,7 @@ export default function TeamWorkspace({db,orgId,members,userId,admin,onReload,on
      </div>
      {m.role==='admin'&&<span className="lx-badge green"><ShieldCheck size={12}/> Szef / administrator</span>}
      {admin&&<button className="lx-btn small" onClick={()=>edit(m)} disabled={busy}><Edit3 size={14}/> Edytuj</button>}
+     {admin&&m.role!=='admin'&&<button className="lx-btn small" onClick={()=>removeMember(m)} disabled={busy}><X size={14}/> Usuń</button>}
    </div>)}
    {!members.length&&<p className="lx-empty">Brak osób przypisanych do kancelarii.</p>}
   </section>
