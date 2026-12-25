@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../src/saasEntry.jsx',import.meta.url),'utf8');
 
 test('early loading/auth guards execute before rendering task form',()=>{
- const guard=source.indexOf('if(!session)return <Auth db={db}/>');
+ const guard=source.indexOf('if(!session)return <Auth');
  const panels=source.indexOf('const panels={');
  assert.ok(guard>0&&panels>0,'Expected auth guard and task modal panel');
  assert.ok(guard<panels,'Auth guard must precede panels that reference session.user.id');
