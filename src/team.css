@@ -1,0 +1,39 @@
+.lx-team,.billing-workspace{display:grid;gap:19px}
+.team-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
+.team-intro h2{color:#1f3658;font-size:20px;letter-spacing:-.02em;display:flex;align-items:center;gap:10px;margin:0 0 7px}
+.team-intro p{font-size:12px;line-height:1.6;color:#788ba3;max-width:740px;margin:0}
+.team-intro .lx-btn{flex:none}
+.team-actions{display:flex;gap:8px;align-items:center}
+.team-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.team-summary>div{background:white;border:1px solid #e1e9f2;border-radius:12px;padding:17px}
+.team-summary small{display:block;color:#8192a8;font-size:11px;margin-bottom:8px}
+.team-summary strong{font-size:22px;color:#223a5a;letter-spacing:-.02em}
+.team-person{padding:17px 19px;display:flex;align-items:center;gap:13px;border-bottom:1px solid #edf1f6}
+.team-person:last-child{border-bottom:0}
+.team-avatar{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:11px;color:#315eb8;background:#e8effb;font-weight:800;font-size:15px}
+.team-persondata{flex:1;min-width:0}
+.team-persondata b{font-size:13px;color:#223a58;display:block}
+.team-persondata small{font-size:11px;display:block;color:#7a8aa0;margin-top:3px}
+.team-persondata b small{display:inline}
+.team-person>.lx-badge{display:flex;align-items:center;gap:4px}
+.team-columns{display:grid;grid-template-columns:1fr 1fr;gap:17px}
+.team-formcard{padding:22px}
+.team-formcard h3{display:flex;gap:9px;align-items:center;color:#233c5f;font-size:16px;margin:0 0 9px}
+.team-formcard>p{color:#7989a2;font-size:11px;line-height:1.65;margin-bottom:17px}
+.team-invite-link{margin-top:20px;padding:14px;border:1px solid #cfe0f9;background:#f2f7ff;border-radius:10px;display:grid;gap:9px}
+.team-invite-link b{font-size:11px;color:#284e94}
+.team-invite-link input{background:#fff;border:1px solid #dae5ef;border-radius:8px;color:#315174;padding:10px;width:100%;font-size:11px}
+.team-invite-link .lx-btn{justify-self:start}
+.team-invite-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid #eef2f6}
+.team-invite-item:last-child{border-bottom:0}
+.team-invite-item b{font-size:12px;color:#263c59}
+.team-invite-item small{display:block;margin-top:4px;font-size:10px;color:#8390a3;overflow-wrap:anywhere}
+.lx-muted{color:#8392a5;font-size:11px;line-height:1.6}
+.team-billing-sub{display:block;color:#8291a2;font-size:10px;margin-top:4px}
+.team-payment-editor{display:flex;align-items:center;gap:6px;min-width:175px}
+.team-payment-editor input{width:98px;border:1px solid #dfe7ef;border-radius:7px;padding:8px 7px;font-size:11px;min-width:0}
+.billing-workspace .lx-table{overflow-x:auto}
+.billing-workspace th{white-space:nowrap}
+.billing-workspace td{vertical-align:middle}
+@media(max-width:980px){.team-columns{grid-template-columns:1fr}.team-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.team-intro{display:block}.team-intro>.lx-btn{margin-top:14px}.team-summary{grid-template-columns:1fr 1fr}.team-summary>div{padding:12px}.team-person{gap:9px;padding:12px;flex-wrap:wrap}.team-person>.lx-badge{order:4}.team-actions{margin-top:12px}.team-persondata{flex-basis:50%}}

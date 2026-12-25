@@ -1,21 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
-import { LayoutDashboard, BriefcaseBusiness, Users, ListTodo, CalendarDays, FileText, BrainCircuit, Receipt, Link2, Settings, LogOut, Plus, ShieldCheck, RefreshCcw, AlertTriangle, Search, Check, Clock3 } from 'lucide-react';
+import { LayoutDashboard, BriefcaseBusiness, Users, UsersRound, ListTodo, CalendarDays, FileText, BrainCircuit, Receipt, Link2, Settings, LogOut, Plus, ShieldCheck, RefreshCcw, AlertTriangle, Search, Check, Clock3 } from 'lucide-react';
 import './saas.css';
 import ClientsWorkspace from './ClientsWorkspace.jsx';
 import DocumentsWorkspace from './DocumentsWorkspace.jsx';
 import LexgoAIWorkspace from './LexgoAIWorkspace.jsx';
+import TeamWorkspace from './TeamWorkspace.jsx';
+import BillingWorkspace from './BillingWorkspace.jsx';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MENU = [
   ['dashboard','Pulpit',LayoutDashboard],['cases','Sprawy',BriefcaseBusiness],['clients','Klienci',Users],
-  ['tasks','Zadania',ListTodo],['deadlines','Terminy',CalendarDays],['documents','Dokumenty',FileText],
+  ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['deadlines','Terminy',CalendarDays],['documents','Dokumenty',FileText],
   ['ai','LEXGO AI',BrainCircuit],['billing','Rozliczenia',Receipt],['integrations','Integracje',Link2],['settings','Ustawienia',Settings]
 ];
-const EMPTY = {cases:[],tasks:[],deadlines:[],members:[],clients:[],crmReady:false};
+const EMPTY = {cases:[],tasks:[],deadlines:[],members:[],profiles:[],clients:[],crmReady:false};
 const words = v => String(v ?? '').trim();
 const nice = v => v ? new Date(v + 'T12:00:00').toLocaleDateString('pl-PL') : '—';
 
@@ -27,11 +29,14 @@ function App() {
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [search,setSearch]=useState('');
   const [form,setForm]=useState('');
   const [currentCase,setCurrentCase]=useState('');
+  const inviteAttempted=useRef('');
   const selectedOrg=orgs.find(x=>x.id===orgId);
   const admin=data.members.some(m=>m.user_id===session?.user?.id&&m.role==='admin');
   const casesFiltered=data.cases.filter(x=>(x.title+' '+x.case_number+' '+x.client_name).toLowerCase().includes(search.toLowerCase()));
   const clients=useMemo(()=>Array.from(new Set(data.cases.map(x=>words(x.client_name)).filter(Boolean))),[data.cases]);
-  const openTasks=data.tasks.filter(t=>t.status!=='done');
+  const openTasks=data.tasks.filter(t=>t.status!=='done'&&(admin||t.assignee_id===session?.user?.id));
+  const memberName=(userId)=>data.profiles.find(p=>p.user_id===userId)?.display_name||
+    (userId===session?.user?.id?'Ty':'Członek zespołu');
   const unverified=data.deadlines.filter(d=>d.review_status!=='confirmed');
   const byCase=id=>data.cases.find(c=>c.id===id);
   function clear(){setNotice('');setError('');}
@@ -46,6 +51,8 @@ function App() {
   },[]);
   useEffect(()=>{
     if(!db||!session){setOrgs([]);setOrgId('');setData(EMPTY);return;}
+    // Do not race invitation acceptance with the initial organization lookup.
+    if(new URLSearchParams(window.location.search).has('invite'))return;
     let active=true;
     db.from('organizations').select('id,name').order('created_at').then(({data:rows,error:e})=>{
       if(!active)return;if(e){setError(e.message);return;}
@@ -53,15 +60,30 @@ function App() {
     });
     return()=>{active=false};
   },[session?.user?.id]);
+  useEffect(()=>{
+    if(!db||!session?.user?.id){inviteAttempted.current='';return;}
+    const token=new URLSearchParams(window.location.search).get('invite');
+    if(!token||inviteAttempted.current===token)return;
+    inviteAttempted.current=token;
+    db.rpc('accept_team_invitation',{p_token:token}).then(async ({data:acceptedOrg,error:e})=>{
+      if(e){setError('Nie udało się zaakceptować zaproszenia: '+e.message+'. Sprawdź zgodność adresu e-mail i jego potwierdzenie.');return;}
+      window.history.replaceState(null,'',window.location.pathname+window.location.hash);
+      setNotice('Dołączono do zespołu kancelarii. Witaj w LEXGO!');
+      const {data:rows,error:err}=await db.from('organizations').select('id,name').order('created_at');
+      if(err){setError('Zaproszenie przyjęte, ale nie odświeżono kancelarii: '+err.message);return;}
+      setOrgs(rows||[]);setOrgId(acceptedOrg||rows?.[0]?.id||'');setTab('dashboard');
+    }).catch(e=>setError('Błąd przyjęcia zaproszenia: '+e.message));
+  },[session?.user?.id]);
   async function refresh() {
     if(!db||!orgId)return;
     setLoading(true);
     try{
-      const [c,t,d,m]=await Promise.all([
+      const [c,t,d,m,p]=await Promise.all([
         db.from('cases').select('id,title,case_number,client_name,organization_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
         db.from('tasks').select('id,title,status,due_on,case_id,organization_id,assignee_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
         db.from('deadlines').select('id,title,due_on,received_on,review_status,case_id,organization_id,source_note').eq('organization_id',orgId).order('due_on'),
-        db.from('memberships').select('user_id,role').eq('organization_id',orgId)
+        db.from('memberships').select('user_id,role').eq('organization_id',orgId),
+        db.from('team_profiles').select('user_id,display_name,position').eq('organization_id',orgId)
       ]);
       const values=[c,t,d,m].map(x=>{if(x.error)throw x.error;return x.data||[];});
             const currentAdmin = values[3].some(m => m.user_id === session?.user?.id && m.role === 'admin');
@@ -82,7 +104,7 @@ function App() {
           setError('Nie udało się pobrać kartotek: ' + crmResult.error.message);
         }
       }
-      setData({cases:casesData,tasks:values[1],deadlines:values[2],members:values[3],clients:clientRecords,crmReady});
+      setData({cases:casesData,tasks:values[1],deadlines:values[2],members:values[3],profiles:values[4],clients:clientRecords,crmReady});
       setCurrentCase(old=>values[0].some(x=>x.id===old)?old:values[0][0]?.id||'');
     }catch(e){setError(e.message||'Błąd odczytu danych.');}finally{setLoading(false);}
   }
@@ -102,7 +124,15 @@ function App() {
     await ensure(await db.from('cases').insert(payload));
     await refresh();
   },'Dodano sprawę.');}
-  async function makeTask(fd){await execute(async()=>{await ensure(await db.from('tasks').insert({organization_id:orgId,case_id:fd.get('case'),title:words(fd.get('title')),due_on:fd.get('date')||null,created_by:session.user.id,assignee_id:session.user.id}));await refresh();},'Dodano zadanie.');}
+  async function makeTask(fd){if(!admin){setError('Tylko administrator może przydzielać zadania.');return;}
+    await execute(async()=>{await ensure(await db.rpc('create_team_task',{
+      p_organization_id:orgId,p_case_id:fd.get('case'),p_title:words(fd.get('title')),
+      p_due_on:fd.get('date')||null,p_assignee_id:fd.get('assignee')||session.user.id
+    }));await refresh();},'Przydzielono zadanie pracownikowi.');}
+  async function assignTask(t,person){if(!admin)return;
+    await execute(async()=>{await ensure(await db.rpc('assign_team_task',{
+      p_task_id:t.id,p_assignee_id:person
+    }));await refresh();},'Zmieniono osobę odpowiedzialną za zadanie.');}
   async function makeDeadline(fd){await execute(async()=>{await ensure(await db.from('deadlines').insert({organization_id:orgId,case_id:fd.get('case'),title:words(fd.get('title')),due_on:fd.get('date'),received_on:fd.get('received')||null,source_note:words(fd.get('source')),created_by:session.user.id}));await refresh();},'Dodano termin do weryfikacji.');}
   async function markTask(t){await execute(async()=>{await ensure(await db.from('tasks').update({status:t.status==='done'?'todo':'done'}).eq('id',t.id));await refresh();},'Zmieniono status zadania.');}
   async function confirmDeadline(d){await execute(async()=>{await ensure(await db.from('deadlines').update({review_status:'confirmed',confirmed_by:session.user.id,confirmed_at:new Date().toISOString()}).eq('id',d.id));await refresh();},'Termin oznaczono jako zweryfikowany.');}
@@ -121,7 +151,7 @@ function App() {
       {input('client','Klient — nazwa tekstowa, jeśli nie wybrano kartoteki','Nazwa klienta','text',false)}
       <button className="lx-btn primary" disabled={busy}>Zapisz sprawę</button>
     </form>,
-    task:<form className="lx-form" onSubmit={onForm(makeTask)}>{input('title','Zadanie','Przygotować projekt pisma')}{caseSelect}{input('date','Termin wewnętrzny','','date',false)}<button className="lx-btn primary" disabled={busy}>Zapisz zadanie</button></form>,
+    task:<form className="lx-form" onSubmit={onForm(makeTask)}>{input('title','Zadanie','Przygotować projekt pisma')}{caseSelect}<label className="lx-label">Osoba odpowiedzialna<select name="assignee" required defaultValue={session.user.id}>{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}{m.role==='admin'?' · szef':''}</option>)}</select></label>{input('date','Termin wewnętrzny','','date',false)}<button className="lx-btn primary" disabled={busy}>Przydziel zadanie</button></form>,
     deadline:<form className="lx-form" onSubmit={onForm(makeDeadline)}>{input('title','Czynność procesowa','Zażalenie')}{caseSelect}{input('received','Data doręczenia','','date',false)}{input('date','Termin końcowy','','date')}{input('source','Źródło terminu','Karta akt i fragment zarządzenia','text',false)}<p className="lx-muted">System nie wyznacza terminów automatycznie. Zweryfikuj datę przed zatwierdzeniem.</p><button className="lx-btn primary" disabled={busy}>Zapisz do weryfikacji</button></form>
   };
   if(!authReady)return <div className="lx-loading">LEXGO · Ładowanie…</div>;
@@ -131,32 +161,35 @@ function App() {
     <aside className="lx-side">
       <div className="lx-brand"><span>§</span><div>LEXGO<small>KANCELARIA OS</small></div></div>
       <div className="lx-org"><small>AKTYWNA KANCELARIA</small><select aria-label="Wybierz kancelarię" value={orgId} onChange={e=>{clear();setOrgId(e.target.value)}}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></div>
-      <div className="lx-navlabel">PRZESTRZEŃ ROBOCZA</div><nav>{MENU.map(([key,label,Icon])=><button key={key} className={'lx-nav '+(tab===key?'current':'')} onClick={()=>{clear();setSearch('');setForm('');setTab(key)}}><Icon size={18}/>{label}</button>)}</nav>
+      <div className="lx-navlabel">PRZESTRZEŃ ROBOCZA</div><nav>{MENU.filter(([key])=>key!=="billing"||admin).map(([key,label,Icon])=><button key={key} className={'lx-nav '+(tab===key?'current':'')} onClick={()=>{clear();setSearch('');setForm('');setTab(key)}}><Icon size={18}/>{label}</button>)}</nav>
       <div className="lx-sidefoot"><small>{session.user.email}</small><button onClick={()=>db.auth.signOut()}><LogOut size={15}/> Wyloguj</button></div>
     </aside>
     <main className="lx-main">
       <div className="lx-top"><span>LEXGO / <b>{heading}</b></span><div><span className="lx-tag">ALPHA · ŚRODOWISKO TESTOWE</span><ShieldCheck size={17}/></div></div>
       <div className="lx-content">
-        <div className="lx-heading"><div><div className="lx-overline">PANEL KANCELARII</div><h1>{heading}</h1><p>{selectedOrg?.name||'Utwórz pierwszą kancelarię'}</p></div><button className="lx-btn" onClick={refresh} disabled={!orgId||loading}><RefreshCcw size={15}/> Odśwież</button></div>
+        <div className="lx-heading"><div><div className="lx-overline">{admin?'PANEL SZEFA KANCELARII':'MÓJ PULPIT PRACOWNIKA'}</div><h1>{heading}</h1><p>{selectedOrg?.name||'Utwórz pierwszą kancelarię'} · {admin?'Administrator':'Pracownik'}</p></div><button className="lx-btn" onClick={refresh} disabled={!orgId||loading}><RefreshCcw size={15}/> Odśwież</button></div>
         <div className="lx-alert"><AlertTriangle size={17}/><span><b>Wersja testowa.</b> Nie przechowuj rzeczywistych akt ani danych klientów przed audytem bezpieczeństwa. KSeF i PI nie są jeszcze zintegrowane. LEXGO AI działa wyłącznie w trybie testowym po ręcznym włączeniu dostawcy API.</span></div>
         {error&&<div className="lx-error" role="alert">{error}</div>}{notice&&<div className="lx-success" role="status">{notice}</div>}
         {!orgs.length?<div className="lx-card lx-first"><h2>Utwórz przestrzeń kancelarii</h2><p>Przestrzeń jest powiązana z Twoim kontem Supabase. Nie używaj jeszcze rzeczywistych danych.</p><form className="lx-form" onSubmit={onForm(makeOrg)}>{input('name','Nazwa kancelarii','Kancelaria testowa')}<button className="lx-btn primary" disabled={busy}>Utwórz kancelarię</button></form></div>:<>
           {tab==='dashboard'&&<>
-            <div className="lx-metrics">{[['Sprawy',data.cases.length,'Widoczne dla konta'],['Klienci',data.crmReady?data.clients.length:clients.length,'W kartotece / sprawach'],['Otwarte zadania',openTasks.length,'Wymagają działania'],['Terminy do weryfikacji',unverified.length,'Bez automatycznego liczenia']].map(([label,note,hint])=><div className="lx-metric" key={label}><small>{label}</small><strong>{note}</strong><span>{hint}</span></div>)}</div>
+            <div className="lx-metrics">{[['Sprawy',data.cases.length,'Przydzielone do konta'],['Zespół',data.members.length,'Osoby w kancelarii'],[admin?'Otwarte zadania zespołu':'Moje otwarte zadania',openTasks.length,'Wymagają działania'],['Terminy do weryfikacji',unverified.length,'Bez automatycznego liczenia']].map(([label,note,hint])=><div className="lx-metric" key={label}><small>{label}</small><strong>{note}</strong><span>{hint}</span></div>)}</div>
             <div className="lx-grid"><section className="lx-card"><div className="lx-cardhead"><h2>Ostatnie sprawy</h2><button onClick={()=>setTab('cases')}>Wszystkie</button></div>{data.cases.slice(0,6).map(c=><div className="lx-row" key={c.id}><div><b>{c.title}</b><small>{c.case_number||'Bez sygnatury'} · {c.client_name||'Bez klienta'}</small></div><span className="lx-badge">Sprawa</span></div>)}{!data.cases.length&&<p className="lx-empty">Brak spraw. Dodaj pierwszą w module Sprawy.</p>}</section>
-            <section className="lx-card"><div className="lx-cardhead"><h2>Do zrobienia</h2><button onClick={()=>setTab('tasks')}>Zadania</button></div>{openTasks.slice(0,6).map(t=><div className="lx-row" key={t.id}><div><b>{t.title}</b><small>{nice(t.due_on)} · {byCase(t.case_id)?.case_number||'Sprawa'}</small></div><Clock3 size={17}/></div>)}{!openTasks.length&&<p className="lx-empty">Brak otwartych zadań.</p>}</section></div>
+            <section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania zespołu':'Moje zadania'}</h2><button onClick={()=>setTab('tasks')}>Zadania</button></div>{openTasks.slice(0,6).map(t=><div className="lx-row" key={t.id}><div><b>{t.title}</b><small>{nice(t.due_on)} · {byCase(t.case_id)?.case_number||'Sprawa'}{admin?' · '+memberName(t.assignee_id):''}</small></div><Clock3 size={17}/></div>)}{!openTasks.length&&<p className="lx-empty">Brak otwartych zadań.</p>}</section></div>
           </>}
           {tab==='cases'&&<section className="lx-card"><div className="lx-cardhead"><h2>Rejestr spraw</h2>{admin&&<button className="lx-btn primary" onClick={()=>setForm('case')}><Plus size={15}/> Dodaj sprawę</button>}</div><div className="lx-search"><Search size={17}/><input placeholder="Szukaj po sygnaturze, kliencie lub przedmiocie" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="lx-table"><table><thead><tr><th>Sygnatura</th><th>Przedmiot</th><th>Klient</th></tr></thead><tbody>{casesFiltered.map(c=><tr key={c.id}><td>{c.case_number||'—'}</td><td>{c.title}</td><td>{c.client_name||'—'}</td></tr>)}</tbody></table></div>{!casesFiltered.length&&<p className="lx-empty">Brak spraw pasujących do wyszukiwania.</p>}</section>}
           {tab==='clients'&&<ClientsWorkspace
             db={db} orgId={orgId} records={data.clients} cases={data.cases}
             canManage={admin} crmReady={data.crmReady} onReload={refresh}
             onError={setError} onSuccess={setNotice}/>}
+          {tab==='team'&&<TeamWorkspace db={db} orgId={orgId} members={data.members} userId={session.user.id} admin={admin} onReload={refresh} onError={setError} onSuccess={setNotice}/>}
           
-          {tab==='tasks'&&<section className="lx-card"><div className="lx-cardhead"><h2>Zadania</h2><button className="lx-btn primary" disabled={!data.cases.length} onClick={()=>setForm('task')}><Plus size={15}/> Dodaj zadanie</button></div>{data.tasks.map(t=><div className="lx-row" key={t.id}><div><b className={t.status==='done'?'lx-done':''}>{t.title}</b><small>{byCase(t.case_id)?.case_number||'Sprawa'} · {nice(t.due_on)}</small></div><button className="lx-btn small" disabled={busy} onClick={()=>markTask(t)}>{t.status==='done'?<><Check size={14}/> Wykonane</>:'Oznacz wykonanie'}</button></div>)}{!data.tasks.length&&<p className="lx-empty">Brak zadań w dostępnych sprawach.</p>}</section>}
+          {tab==='tasks'&&<section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania całego zespołu':'Moje zadania'}</h2>{admin&&<button className="lx-btn primary" disabled={!data.cases.length} onClick={()=>setForm('task')}><Plus size={15}/> Przydziel zadanie</button>}</div>{data.tasks.filter(t=>admin||t.assignee_id===session.user.id).map(t=><div className="lx-row" key={t.id}><div><b className={t.status==='done'?'lx-done':''}>{t.title}</b><small>{byCase(t.case_id)?.case_number||'Sprawa'} · {nice(t.due_on)} · {memberName(t.assignee_id)}</small></div><div className="lx-taskactions">{admin&&<label className="lx-assignee">Przypisano<select aria-label={'Pracownik odpowiedzialny za '+t.title} value={t.assignee_id||''} onChange={e=>assignTask(t,e.target.value)} disabled={busy}>{!t.assignee_id&&<option value="">Nieprzypisane</option>}{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}</option>)}</select></label>}<button className="lx-btn small" disabled={busy} onClick={()=>markTask(t)}>{t.status==='done'?<><Check size={14}/> Wykonane</>:t.status==='doing'?'Zakończ zadanie':'Oznacz wykonanie'}</button></div></div>)}{!data.tasks.filter(t=>admin||t.assignee_id===session.user.id).length&&<p className="lx-empty">Brak zadań przypisanych do tego konta.</p>}</section>}
           {tab==='deadlines'&&<section className="lx-card"><div className="lx-cardhead"><h2>Terminy procesowe</h2><button className="lx-btn primary" disabled={!data.cases.length} onClick={()=>setForm('deadline')}><Plus size={15}/> Dodaj termin</button></div>{data.deadlines.map(d=><div className="lx-row" key={d.id}><div><b>{d.title}</b><small>Do {nice(d.due_on)} · doręczenie: {nice(d.received_on)} · {byCase(d.case_id)?.case_number||'Sprawa'}</small></div>{d.review_status==='confirmed'?<span className="lx-badge green">Zatwierdzony</span>:<button className="lx-btn small" disabled={busy} onClick={()=>confirmDeadline(d)}>Zatwierdź</button>}</div>)}{!data.deadlines.length&&<p className="lx-empty">Brak terminów. Wprowadź termin ręcznie po sprawdzeniu dokumentów.</p>}</section>}
           {tab==='documents'&&<DocumentsWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id}/>}
           {tab==='ai'&&<LexgoAIWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} canManage={admin}/>}
-          {['billing','integrations','settings'].includes(tab)&&<Feature tab={tab} org={selectedOrg?.name} />}
+          {tab==='billing'&&admin&&<BillingWorkspace db={db} orgId={orgId} admin={admin} userId={session.user.id}/>}
+          {tab==='billing'&&!admin&&<section className="lx-card lx-feature"><h2>Brak dostępu</h2><p>Rozliczenia i faktury są dostępne wyłącznie dla szefa kancelarii.</p></section>}
+          {['integrations','settings'].includes(tab)&&<Feature tab={tab} org={selectedOrg?.name} />}
         </>}
         <p className="lx-footer">LEXGO SaaS Alpha · Bez połączeń KSeF, PI ani zewnętrznego AI · Projekt nieprzeznaczony do danych rzeczywistych.</p>
       </div>
@@ -184,7 +217,7 @@ function Auth({db}){
     const credentials={email,password:fd.get('password')};
     try{
       const response=register
-        ? await db.auth.signUp({...credentials,options:{emailRedirectTo:window.location.origin}})
+        ? await db.auth.signUp({...credentials,options:{emailRedirectTo:window.location.origin+window.location.pathname+window.location.search}})
         : await db.auth.signInWithPassword(credentials);
       if(response.error)throw response.error;
       if(register){
