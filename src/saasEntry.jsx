@@ -58,6 +58,20 @@ function App() {
     });
     return()=>{active=false};
   },[session?.user?.id]);
+  useEffect(()=>{
+    if(!db||!session?.user?.id)return;
+    const token=new URLSearchParams(window.location.search).get('invite');
+    if(!token||inviteAttempted.current===token)return;
+    inviteAttempted.current=token;
+    db.rpc('accept_team_invitation',{p_token:token}).then(async ({data:acceptedOrg,error:e})=>{
+      if(e){setError('Nie udało się zaakceptować zaproszenia: '+e.message+'. Sprawdź zgodność adresu e-mail i jego potwierdzenie.');return;}
+      window.history.replaceState(null,'',window.location.pathname+window.location.hash);
+      setNotice('Dołączono do zespołu kancelarii. Witaj w LEXGO!');
+      const {data:rows,error:err}=await db.from('organizations').select('id,name').order('created_at');
+      if(err){setError('Zaproszenie przyjęte, ale nie odświeżono kancelarii: '+err.message);return;}
+      setOrgs(rows||[]);setOrgId(acceptedOrg||rows?.[0]?.id||'');setTab('dashboard');
+    }).catch(e=>setError('Błąd przyjęcia zaproszenia: '+e.message));
+  },[session?.user?.id]);
   async function refresh() {
     if(!db||!orgId)return;
     setLoading(true);
@@ -201,7 +215,7 @@ function Auth({db}){
     const credentials={email,password:fd.get('password')};
     try{
       const response=register
-        ? await db.auth.signUp({...credentials,options:{emailRedirectTo:window.location.origin}})
+        ? await db.auth.signUp({...credentials,options:{emailRedirectTo:window.location.origin+window.location.pathname+window.location.search}})
         : await db.auth.signInWithPassword(credentials);
       if(response.error)throw response.error;
       if(register){
