@@ -140,6 +140,9 @@ function App() {
   const input=(name,label,placeholder,type='text',required=true)=><label className="lx-label">{label}<input name={name} type={type} required={required} placeholder={placeholder||''}/></label>;
   const caseSelect=<label className="lx-label">Sprawa<select name="case" required defaultValue={currentCase||data.cases[0]?.id||''}>{data.cases.map(c=><option key={c.id} value={c.id}>{c.case_number||c.title}</option>)}</select></label>;
   const onForm=(fn)=>async e=>{e.preventDefault();await fn(new FormData(e.currentTarget));};
+  if(!authReady)return <div className="lx-loading">LEXGO · Ładowanie…</div>;
+  if(!db)return <div className="lx-loading"><h1>LEXGO</h1><p>Brak połączenia z Supabase.</p><code>VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY</code><p>Nie wprowadzaj danych klientów. Skonfiguruj środowisko testowe.</p></div>;
+  if(!session)return <Auth db={db}/>;
   const panels={
     case:<form className="lx-form" onSubmit={onForm(makeCase)}>
       {input('title','Nazwa sprawy','Przedmiot sprawy')}
@@ -151,12 +154,9 @@ function App() {
       {input('client','Klient — nazwa tekstowa, jeśli nie wybrano kartoteki','Nazwa klienta','text',false)}
       <button className="lx-btn primary" disabled={busy}>Zapisz sprawę</button>
     </form>,
-    task:<form className="lx-form" onSubmit={onForm(makeTask)}>{input('title','Zadanie','Przygotować projekt pisma')}{caseSelect}<label className="lx-label">Osoba odpowiedzialna<select name="assignee" required defaultValue={session.user.id}>{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}{m.role==='admin'?' · szef':''}</option>)}</select></label>{input('date','Termin wewnętrzny','','date',false)}<button className="lx-btn primary" disabled={busy}>Przydziel zadanie</button></form>,
+    task:<form className="lx-form" onSubmit={onForm(makeTask)}>{input('title','Zadanie','Przygotować projekt pisma')}{caseSelect}<label className="lx-label">Osoba odpowiedzialna<select name="assignee" required defaultValue={session?.user?.id||""}>{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}{m.role==='admin'?' · szef':''}</option>)}</select></label>{input('date','Termin wewnętrzny','','date',false)}<button className="lx-btn primary" disabled={busy}>Przydziel zadanie</button></form>,
     deadline:<form className="lx-form" onSubmit={onForm(makeDeadline)}>{input('title','Czynność procesowa','Zażalenie')}{caseSelect}{input('received','Data doręczenia','','date',false)}{input('date','Termin końcowy','','date')}{input('source','Źródło terminu','Karta akt i fragment zarządzenia','text',false)}<p className="lx-muted">System nie wyznacza terminów automatycznie. Zweryfikuj datę przed zatwierdzeniem.</p><button className="lx-btn primary" disabled={busy}>Zapisz do weryfikacji</button></form>
   };
-  if(!authReady)return <div className="lx-loading">LEXGO · Ładowanie…</div>;
-  if(!db)return <div className="lx-loading"><h1>LEXGO</h1><p>Brak połączenia z Supabase.</p><code>VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY</code><p>Nie wprowadzaj danych klientów. Skonfiguruj środowisko testowe.</p></div>;
-  if(!session)return <Auth db={db}/>;
   return <div className="lx-shell">
     <aside className="lx-side">
       <div className="lx-brand"><span>§</span><div>LEXGO<small>KANCELARIA OS</small></div></div>
