@@ -61,7 +61,7 @@ function App() {
     return()=>{active=false};
   },[session?.user?.id]);
   useEffect(()=>{
-    if(!db||!session?.user?.id)return;
+    if(!db||!session?.user?.id){inviteAttempted.current='';return;}
     const token=new URLSearchParams(window.location.search).get('invite');
     if(!token||inviteAttempted.current===token)return;
     inviteAttempted.current=token;
