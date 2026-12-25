@@ -5,3 +5,14 @@
 .lx-assignee select{border-radius:8px;border:1px solid #dfe7ef;padding:8px;color:#294765;background:white;max-width:180px;font-size:11px}
 .lx-row>.lx-taskactions{flex-shrink:0}
 @media(max-width:720px){.lx-taskactions{justify-content:flex-start}.lx-row>.lx-taskactions{flex:1 1 100%}}
+
+
+/* Invitation account mismatch recovery. */
+.lx-invite-screen{padding:24px;text-align:center;gap:12px}
+.lx-invite-screen h1{font-size:clamp(22px,3vw,30px);margin:0;color:#223a58}
+.lx-invite-screen h2{font-size:18px;margin:10px 0 0;color:#2b4668}
+.lx-invite-screen p{max-width:620px;margin:0 auto;line-height:1.6;color:#677d98}
+.lx-invite-screen .lx-invite-email{font-size:13px;color:#516581;overflow-wrap:anywhere}
+.lx-invite-buttons{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:12px}
+.lx-invite-buttons .lx-btn{min-height:44px}
+@media(max-width:600px){.lx-invite-buttons{flex-direction:column}.lx-invite-buttons .lx-btn{width:100%}}
