@@ -1,0 +1,70 @@
+// Pure decimal arithmetic shared by browser preview and regression tests.
+// Drafts only: exact Polish PLN amounts, NOT KSeF-issued tax documents.
+
+export const VAT_RATES=['23','8','5','0','zw'];
+
+function parseParts(value,maxDecimals,name){
+ const s=String(value??'').trim().replace(',','.');
+ const re=new RegExp('^(\\d+)(?:\\.(\\d{1,'+maxDecimals+'}))?$');
+ const m=s.match(re);
+ if(!m)throw Error('Niepoprawna wartość: '+name);
+ const scale=10n**BigInt(maxDecimals);
+ const n=BigInt(m[1])*scale+BigInt((m[2]||'').padEnd(maxDecimals,'0'));
+ return n;
+}
+export function lineAmounts(item){
+ if(!VAT_RATES.includes(String(item.vat)))throw Error('Niepoprawna stawka VAT');
+ if(['0','zw'].includes(String(item.vat))&&String(item.vat_basis||'').trim().length<5)
+  throw Error('Podaj podstawę zastosowania stawki 0% lub zwolnienia VAT');
+ if(String(item.description||'').trim().length<2||String(item.description).length>250)
+  throw Error('Opis pozycji powinien mieć od 2 do 250 znaków');
+ const quantityMilli=parseParts(item.quantity,3,'ilość');
+ const unitNetCents=parseParts(item.unit_net,2,'cena netto');
+ if(quantityMilli===0n||quantityMilli>100000000n||unitNetCents>1000000000n)
+  throw Error('Ilość lub cena przekraczają dozwolony zakres');
+ const netCents=(quantityMilli*unitNetCents+500n)/1000n;
+ const rate=String(item.vat)==='zw'?0n:BigInt(item.vat);
+ const vatCents=(netCents*rate+50n)/100n;
+ const grossCents=netCents+vatCents;
+ const safe=(n)=>{if(n>BigInt(Number.MAX_SAFE_INTEGER))throw Error('Kwota zbyt duża');return Number(n)};
+ return {netCents:safe(netCents),vatCents:safe(vatCents),grossCents:safe(grossCents),rate:String(item.vat)};
+}
+export function draftTotals(items){
+ if(!Array.isArray(items)||items.length<1||items.length>30)throw Error('Wymagane 1–30 pozycji');
+ const lines=items.map(lineAmounts);
+ const group=new Map();
+ for(const x of lines){
+  const v=group.get(x.rate)||{rate:x.rate,netCents:0,vatCents:0,grossCents:0};
+  v.netCents+=x.netCents;v.vatCents+=x.vatCents;v.grossCents+=x.grossCents;
+  group.set(x.rate,v);
+ }
+ const sum=(key)=>lines.reduce((acc,l)=>acc+l[key],0);
+ const netCents=sum('netCents'),vatCents=sum('vatCents'),grossCents=sum('grossCents');
+ if(grossCents<=0||grossCents>99999999900)throw Error('Kwota brutto poza dopuszczalnym zakresem');
+ return {lines,groups:[...group.values()],netCents,vatCents,grossCents};
+}
+export function amountPLN(cents){
+ return new Intl.NumberFormat('pl-PL',{style:'currency',currency:'PLN'}).format(Number(cents||0)/100);
+}
+export function validateNip(nip,{optional=false}={}){
+ const digits=String(nip||'').replace(/[-\s]/g,'');
+ if(optional&&!digits)return '';
+ if(!/^[0-9]{10}$/.test(digits))throw Error('NIP musi składać się z 10 cyfr');
+ const weights=[6,5,7,2,3,4,5,6,7];
+ const control=weights.reduce((sum,w,i)=>sum+w*Number(digits[i]),0)%11;
+ if(control===10||control!==Number(digits[9]))throw Error('Nieprawidłowa cyfra kontrolna NIP');
+ return digits;
+}
+export function prepareDraft(payload){
+ const p={...payload,items:payload.items.map(i=>({...i}))};
+ p.buyer_name=String(p.buyer_name||'').trim();
+ p.buyer_address=String(p.buyer_address||'').trim();
+ p.buyer_nip=validateNip(p.buyer_nip,{optional:true});
+ if(p.buyer_name.length<2||p.buyer_name.length>200||p.buyer_address.length<5||p.buyer_address.length>500)
+  throw Error('Uzupełnij nazwę i adres nabywcy');
+ if(!p.issue_date||!p.sale_date||!p.due_on)throw Error('Uzupełnij daty projektu');
+ if(!['przelew','gotówka','karta'].includes(p.payment_method))throw Error('Niepoprawna metoda płatności');
+ if(String(p.notes||'').length>1500)throw Error('Uwagi przekraczają dozwoloną długość');
+ draftTotals(p.items);
+ return p;
+}
