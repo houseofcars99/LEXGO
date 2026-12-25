@@ -51,6 +51,8 @@ function App() {
   },[]);
   useEffect(()=>{
     if(!db||!session){setOrgs([]);setOrgId('');setData(EMPTY);return;}
+    // Do not race invitation acceptance with the initial organization lookup.
+    if(new URLSearchParams(window.location.search).has('invite'))return;
     let active=true;
     db.from('organizations').select('id,name').order('created_at').then(({data:rows,error:e})=>{
       if(!active)return;if(e){setError(e.message);return;}
