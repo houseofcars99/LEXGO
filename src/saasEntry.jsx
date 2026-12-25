@@ -35,7 +35,7 @@ function App() {
   const casesFiltered=data.cases.filter(x=>(x.title+' '+x.case_number+' '+x.client_name).toLowerCase().includes(search.toLowerCase()));
   const clients=useMemo(()=>Array.from(new Set(data.cases.map(x=>words(x.client_name)).filter(Boolean))),[data.cases]);
   const openTasks=data.tasks.filter(t=>t.status!=='done'&&(admin||t.assignee_id===session?.user?.id));
-  const memberName=(userId)=>data.profiles.find(p=>p.user_id===userId)?.display_name||
+  const memberName=(userId)=>(data.profiles||[]).find(p=>p.user_id===userId)?.display_name||
     (userId===session?.user?.id?'Ty':'Członek zespołu');
   const unverified=data.deadlines.filter(d=>d.review_status!=='confirmed');
   const byCase=id=>data.cases.find(c=>c.id===id);
@@ -85,7 +85,7 @@ function App() {
         db.from('memberships').select('user_id,role').eq('organization_id',orgId),
         db.from('team_profiles').select('user_id,display_name,position').eq('organization_id',orgId)
       ]);
-      const values=[c,t,d,m].map(x=>{if(x.error)throw x.error;return x.data||[];});
+      const values=[c,t,d,m,p].map(x=>{if(x.error)throw x.error;return x.data||[];});
             const currentAdmin = values[3].some(m => m.user_id === session?.user?.id && m.role === 'admin');
       let clientRecords = [], crmReady = false, casesData = values[0];
       if (currentAdmin) {
@@ -242,4 +242,20 @@ function Auth({db}){
   }
   return <div className="lx-auth"><div className="lx-authleft"><div className="lx-brand"><span>§</span><div>LEXGO<small>KANCELARIA OS</small></div></div><h1>Wszystkie sprawy.<br/>Jedna przestrzeń.</h1><p>CRM, terminy, dokumenty i narzędzia AI dla kancelarii. Trwa budowa wersji SaaS.</p></div><div className="lx-authright"><div className="lx-authbox"><span className="lx-overline">DOSTĘP TESTOWY</span><h2>{register?'Rejestracja':'Zaloguj się'}</h2><div className="lx-alert"><AlertTriangle size={17}/> Wyłącznie dane testowe. Nie wprowadzaj prawdziwych akt.</div><form className="lx-form" onSubmit={submit}><label className="lx-label">E-mail<input type="email" name="email" required autoComplete="email"/></label><label className="lx-label">Hasło<input type="password" name="password" minLength={6} required autoComplete={register?'new-password':'current-password'}/></label><button className="lx-btn primary" disabled={busy}>{register?'Utwórz konto':'Zaloguj się'}</button></form>{error&&<p className="lx-error" role="alert">{error}</p>}{message&&<p className="lx-success" role="status">{message}</p>}{register&&pendingEmail&&<button className="lx-btn" style={{marginTop:12}} disabled={busy} onClick={resendConfirmation}>Ponów wiadomość potwierdzającą</button>}<div><button className="lx-textbtn" onClick={()=>{setRegister(!register);setError('');setMessage('');setPendingEmail('');}}>{register?'Mam już konto':'Utwórz konto testowe'}</button></div></div></div></div>;
 }
-createRoot(document.getElementById('root')).render(<App/>);
+class AppErrorBoundary extends React.Component {
+  constructor(props){super(props);this.state={crashed:false};}
+  static getDerivedStateFromError(){return {crashed:true};}
+  componentDidCatch(error){
+    // Avoid logging stack traces containing case or client data in production.
+    if(import.meta.env.DEV) console.error('LEXGO rendering failure',error);
+  }
+  render(){
+    if(this.state.crashed)return <div className="lx-loading">
+      <h1>LEXGO</h1>
+      <p>Wystąpił błąd wyświetlania. Odśwież stronę, aby ponowić próbę.</p>
+      <button className="lx-btn primary" onClick={()=>window.location.reload()}>Odśwież LEXGO</button>
+    </div>;
+    return this.props.children;
+  }
+}
+createRoot(document.getElementById('root')).render(<AppErrorBoundary><App/></AppErrorBoundary>);
