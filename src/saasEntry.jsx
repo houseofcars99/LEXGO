@@ -1,21 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
-import { LayoutDashboard, BriefcaseBusiness, Users, ListTodo, CalendarDays, FileText, BrainCircuit, Receipt, Link2, Settings, LogOut, Plus, ShieldCheck, RefreshCcw, AlertTriangle, Search, Check, Clock3 } from 'lucide-react';
+import { LayoutDashboard, BriefcaseBusiness, Users, UsersRound, ListTodo, CalendarDays, FileText, BrainCircuit, Receipt, Link2, Settings, LogOut, Plus, ShieldCheck, RefreshCcw, AlertTriangle, Search, Check, Clock3 } from 'lucide-react';
 import './saas.css';
 import ClientsWorkspace from './ClientsWorkspace.jsx';
 import DocumentsWorkspace from './DocumentsWorkspace.jsx';
 import LexgoAIWorkspace from './LexgoAIWorkspace.jsx';
+import TeamWorkspace from './TeamWorkspace.jsx';
+import BillingWorkspace from './BillingWorkspace.jsx';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MENU = [
   ['dashboard','Pulpit',LayoutDashboard],['cases','Sprawy',BriefcaseBusiness],['clients','Klienci',Users],
-  ['tasks','Zadania',ListTodo],['deadlines','Terminy',CalendarDays],['documents','Dokumenty',FileText],
+  ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['deadlines','Terminy',CalendarDays],['documents','Dokumenty',FileText],
   ['ai','LEXGO AI',BrainCircuit],['billing','Rozliczenia',Receipt],['integrations','Integracje',Link2],['settings','Ustawienia',Settings]
 ];
-const EMPTY = {cases:[],tasks:[],deadlines:[],members:[],clients:[],crmReady:false};
+const EMPTY = {cases:[],tasks:[],deadlines:[],members:[],profiles:[],clients:[],crmReady:false};
 const words = v => String(v ?? '').trim();
 const nice = v => v ? new Date(v + 'T12:00:00').toLocaleDateString('pl-PL') : '—';
 
@@ -27,11 +29,14 @@ function App() {
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [search,setSearch]=useState('');
   const [form,setForm]=useState('');
   const [currentCase,setCurrentCase]=useState('');
+  const inviteAttempted=useRef('');
   const selectedOrg=orgs.find(x=>x.id===orgId);
   const admin=data.members.some(m=>m.user_id===session?.user?.id&&m.role==='admin');
   const casesFiltered=data.cases.filter(x=>(x.title+' '+x.case_number+' '+x.client_name).toLowerCase().includes(search.toLowerCase()));
   const clients=useMemo(()=>Array.from(new Set(data.cases.map(x=>words(x.client_name)).filter(Boolean))),[data.cases]);
-  const openTasks=data.tasks.filter(t=>t.status!=='done');
+  const openTasks=data.tasks.filter(t=>t.status!=='done'&&(admin||t.assignee_id===session?.user?.id));
+  const memberName=(userId)=>data.profiles.find(p=>p.user_id===userId)?.display_name||
+    (userId===session?.user?.id?'Ty':'Członek zespołu');
   const unverified=data.deadlines.filter(d=>d.review_status!=='confirmed');
   const byCase=id=>data.cases.find(c=>c.id===id);
   function clear(){setNotice('');setError('');}
@@ -57,11 +62,12 @@ function App() {
     if(!db||!orgId)return;
     setLoading(true);
     try{
-      const [c,t,d,m]=await Promise.all([
+      const [c,t,d,m,p]=await Promise.all([
         db.from('cases').select('id,title,case_number,client_name,organization_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
         db.from('tasks').select('id,title,status,due_on,case_id,organization_id,assignee_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
         db.from('deadlines').select('id,title,due_on,received_on,review_status,case_id,organization_id,source_note').eq('organization_id',orgId).order('due_on'),
-        db.from('memberships').select('user_id,role').eq('organization_id',orgId)
+        db.from('memberships').select('user_id,role').eq('organization_id',orgId),
+        db.from('team_profiles').select('user_id,display_name,position').eq('organization_id',orgId)
       ]);
       const values=[c,t,d,m].map(x=>{if(x.error)throw x.error;return x.data||[];});
             const currentAdmin = values[3].some(m => m.user_id === session?.user?.id && m.role === 'admin');
@@ -82,7 +88,7 @@ function App() {
           setError('Nie udało się pobrać kartotek: ' + crmResult.error.message);
         }
       }
-      setData({cases:casesData,tasks:values[1],deadlines:values[2],members:values[3],clients:clientRecords,crmReady});
+      setData({cases:casesData,tasks:values[1],deadlines:values[2],members:values[3],profiles:values[4],clients:clientRecords,crmReady});
       setCurrentCase(old=>values[0].some(x=>x.id===old)?old:values[0][0]?.id||'');
     }catch(e){setError(e.message||'Błąd odczytu danych.');}finally{setLoading(false);}
   }
@@ -102,7 +108,15 @@ function App() {
     await ensure(await db.from('cases').insert(payload));
     await refresh();
   },'Dodano sprawę.');}
-  async function makeTask(fd){await execute(async()=>{await ensure(await db.from('tasks').insert({organization_id:orgId,case_id:fd.get('case'),title:words(fd.get('title')),due_on:fd.get('date')||null,created_by:session.user.id,assignee_id:session.user.id}));await refresh();},'Dodano zadanie.');}
+  async function makeTask(fd){if(!admin){setError('Tylko administrator może przydzielać zadania.');return;}
+    await execute(async()=>{await ensure(await db.rpc('create_team_task',{
+      p_organization_id:orgId,p_case_id:fd.get('case'),p_title:words(fd.get('title')),
+      p_due_on:fd.get('date')||null,p_assignee_id:fd.get('assignee')||session.user.id
+    }));await refresh();},'Przydzielono zadanie pracownikowi.');}
+  async function assignTask(t,person){if(!admin)return;
+    await execute(async()=>{await ensure(await db.rpc('assign_team_task',{
+      p_task_id:t.id,p_assignee_id:person
+    }));await refresh();},'Zmieniono osobę odpowiedzialną za zadanie.');}
   async function makeDeadline(fd){await execute(async()=>{await ensure(await db.from('deadlines').insert({organization_id:orgId,case_id:fd.get('case'),title:words(fd.get('title')),due_on:fd.get('date'),received_on:fd.get('received')||null,source_note:words(fd.get('source')),created_by:session.user.id}));await refresh();},'Dodano termin do weryfikacji.');}
   async function markTask(t){await execute(async()=>{await ensure(await db.from('tasks').update({status:t.status==='done'?'todo':'done'}).eq('id',t.id));await refresh();},'Zmieniono status zadania.');}
   async function confirmDeadline(d){await execute(async()=>{await ensure(await db.from('deadlines').update({review_status:'confirmed',confirmed_by:session.user.id,confirmed_at:new Date().toISOString()}).eq('id',d.id));await refresh();},'Termin oznaczono jako zweryfikowany.');}
@@ -121,7 +135,7 @@ function App() {
       {input('client','Klient — nazwa tekstowa, jeśli nie wybrano kartoteki','Nazwa klienta','text',false)}
       <button className="lx-btn primary" disabled={busy}>Zapisz sprawę</button>
     </form>,
-    task:<form className="lx-form" onSubmit={onForm(makeTask)}>{input('title','Zadanie','Przygotować projekt pisma')}{caseSelect}{input('date','Termin wewnętrzny','','date',false)}<button className="lx-btn primary" disabled={busy}>Zapisz zadanie</button></form>,
+    task:<form className="lx-form" onSubmit={onForm(makeTask)}>{input('title','Zadanie','Przygotować projekt pisma')}{caseSelect}<label className="lx-label">Osoba odpowiedzialna<select name="assignee" required defaultValue={session.user.id}>{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}{m.role==='admin'?' · szef':''}</option>)}</select></label>{input('date','Termin wewnętrzny','','date',false)}<button className="lx-btn primary" disabled={busy}>Przydziel zadanie</button></form>,
     deadline:<form className="lx-form" onSubmit={onForm(makeDeadline)}>{input('title','Czynność procesowa','Zażalenie')}{caseSelect}{input('received','Data doręczenia','','date',false)}{input('date','Termin końcowy','','date')}{input('source','Źródło terminu','Karta akt i fragment zarządzenia','text',false)}<p className="lx-muted">System nie wyznacza terminów automatycznie. Zweryfikuj datę przed zatwierdzeniem.</p><button className="lx-btn primary" disabled={busy}>Zapisz do weryfikacji</button></form>
   };
   if(!authReady)return <div className="lx-loading">LEXGO · Ładowanie…</div>;
