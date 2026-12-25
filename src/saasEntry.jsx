@@ -34,6 +34,7 @@ function App() {
   const [inviteStatus,setInviteStatus]=useState({state:'idle',code:null});
   const inviteToken=new URLSearchParams(window.location.search).get('invite');
   const selectedOrg=orgs.find(x=>x.id===orgId);
+  const isMember=data.members.some(m=>m.user_id===session?.user?.id);
   const admin=data.members.some(m=>m.user_id===session?.user?.id&&m.role==='admin');
   const casesFiltered=data.cases.filter(x=>(x.title+' '+x.case_number+' '+x.client_name).toLowerCase().includes(search.toLowerCase()));
   const clients=useMemo(()=>Array.from(new Set(data.cases.map(x=>words(x.client_name)).filter(Boolean))),[data.cases]);
@@ -157,9 +158,9 @@ function App() {
         db.from('team_profiles').select('user_id,display_name,position').eq('organization_id',orgId)
       ]);
       const values=[c,t,d,m,p].map(x=>{if(x.error)throw x.error;return x.data||[];});
-            const currentAdmin = values[3].some(m => m.user_id === session?.user?.id && m.role === 'admin');
+            const currentMember = values[3].some(m => m.user_id === session?.user?.id);
       let clientRecords = [], crmReady = false, casesData = values[0];
-      if (currentAdmin) {
+      if (currentMember) {
         const crmResult = await db.from('clients')
           .select('id,organization_id,kind,display_name,email,phone,tax_id')
           .eq('organization_id',orgId).order('display_name');
@@ -282,14 +283,14 @@ function App() {
         {error&&<div className="lx-error" role="alert">{error}</div>}{notice&&<div className="lx-success" role="status">{notice}</div>}
         {!orgs.length?<div className="lx-card lx-first"><h2>Utwórz przestrzeń kancelarii</h2><p>Przestrzeń jest powiązana z Twoim kontem Supabase. Nie używaj jeszcze rzeczywistych danych.</p><form className="lx-form" onSubmit={onForm(makeOrg)}>{input('name','Nazwa kancelarii','Kancelaria testowa')}<button className="lx-btn primary" disabled={busy}>Utwórz kancelarię</button></form></div>:<>
           {tab==='dashboard'&&<>
-            <div className="lx-metrics">{[['Sprawy',data.cases.length,'Przydzielone do konta'],['Zespół',data.members.length,'Osoby w kancelarii'],[admin?'Otwarte zadania zespołu':'Moje otwarte zadania',openTasks.length,'Wymagają działania'],['Terminy do weryfikacji',unverified.length,'Bez automatycznego liczenia']].map(([label,note,hint])=><div className="lx-metric" key={label}><small>{label}</small><strong>{note}</strong><span>{hint}</span></div>)}</div>
+            <div className="lx-metrics">{[['Sprawy',data.cases.length,'Sprawy kancelarii'],['Zespół',data.members.length,'Osoby w kancelarii'],[admin?'Otwarte zadania zespołu':'Moje otwarte zadania',openTasks.length,'Wymagają działania'],['Terminy do weryfikacji',unverified.length,'Bez automatycznego liczenia']].map(([label,note,hint])=><div className="lx-metric" key={label}><small>{label}</small><strong>{note}</strong><span>{hint}</span></div>)}</div>
             <div className="lx-grid"><section className="lx-card"><div className="lx-cardhead"><h2>Ostatnie sprawy</h2><button onClick={()=>setTab('cases')}>Wszystkie</button></div>{data.cases.slice(0,6).map(c=><div className="lx-row" key={c.id}><div><b>{c.title}</b><small>{c.case_number||'Bez sygnatury'} · {c.client_name||'Bez klienta'}</small></div><span className="lx-badge">Sprawa</span></div>)}{!data.cases.length&&<p className="lx-empty">Brak spraw. Dodaj pierwszą w module Sprawy.</p>}</section>
             <section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania zespołu':'Moje zadania'}</h2><button onClick={()=>setTab('tasks')}>Zadania</button></div>{openTasks.slice(0,6).map(t=><div className="lx-row" key={t.id}><div><b>{t.title}</b><small>{nice(t.due_on)} · {byCase(t.case_id)?.case_number||'Sprawa'}{admin?' · '+memberName(t.assignee_id):''}</small></div><Clock3 size={17}/></div>)}{!openTasks.length&&<p className="lx-empty">Brak otwartych zadań.</p>}</section></div>
           </>}
           {tab==='cases'&&<section className="lx-card"><div className="lx-cardhead"><h2>Rejestr spraw</h2>{admin&&<button className="lx-btn primary" onClick={()=>setForm('case')}><Plus size={15}/> Dodaj sprawę</button>}</div><div className="lx-search"><Search size={17}/><input placeholder="Szukaj po sygnaturze, kliencie lub przedmiocie" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="lx-table"><table><thead><tr><th>Sygnatura</th><th>Przedmiot</th><th>Klient</th></tr></thead><tbody>{casesFiltered.map(c=><tr key={c.id}><td>{c.case_number||'—'}</td><td>{c.title}</td><td>{c.client_name||'—'}</td></tr>)}</tbody></table></div>{!casesFiltered.length&&<p className="lx-empty">Brak spraw pasujących do wyszukiwania.</p>}</section>}
           {tab==='clients'&&<ClientsWorkspace
             db={db} orgId={orgId} records={data.clients} cases={data.cases}
-            canManage={admin} crmReady={data.crmReady} onReload={refresh}
+            canManage={isMember} crmReady={data.crmReady} onReload={refresh}
             onError={setError} onSuccess={setNotice}/>}
           {tab==='team'&&<TeamWorkspace db={db} orgId={orgId} members={data.members} userId={session.user.id} admin={admin} onReload={refresh} onError={setError} onSuccess={setNotice}/>}
           
