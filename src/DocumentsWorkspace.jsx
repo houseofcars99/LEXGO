@@ -150,7 +150,7 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
       <span><b>Tryb Alpha — wyłącznie dokumenty testowe.</b> Przed danymi klientów potrzebujemy audytu dostępu do plików, kopii zapasowej Storage, skanowania antywirusowego i procedury retencji.</span>
     </div>
     <section className="doc-pane">
-      <div className="doc-heading"><div><span className="lx-overline">BEZPIECZNE AKTA</span><h2>Dokumenty spraw</h2><p>Pliki przypisane do konkretnej sprawy; prywatny magazyn Supabase Storage.</p></div><ShieldCheck size={24}/></div>
+      <div className="doc-heading"><div><span className="lx-overline">BEZPIECZNE AKTA</span><h2>Dokumenty spraw</h2><p>Wspólne dokumenty kancelarii: każdy członek zespołu może przeglądać, pobierać i dodawać pliki PDF/DOCX do spraw.</p></div><ShieldCheck size={24}/></div>
       <label className="doc-case-select">Wybierz sprawę
         <select value={caseId} onChange={e=>{setCaseId(e.target.value);setError('');setNotice('');}}>
           {!cases.length&&<option value="">Brak dostępnych spraw</option>}
