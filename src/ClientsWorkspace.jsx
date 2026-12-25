@@ -46,8 +46,8 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
 
   return <section className="crm-page">
     {!canManage && <div className="crm-alert"><ShieldAlert size={19}/>
-      Pełne kartoteki klientów są w tym etapie widoczne tylko dla administratorów kancelarii.
-      Poniżej pokazujemy wyłącznie nazwy powiązane z dostępnymi sprawami.
+      Pełna kartoteka klientów jest dostępna dla członków kancelarii. To konto nie ma obecnie odpowiednich uprawnień.
+      Poniżej pokazujemy wyłącznie nazwy z dostępnych spraw.
     </div>}
     {canManage && !crmReady && <div className="crm-alert"><ShieldAlert size={19}/>
       Moduł kartotek wymaga instalacji schematu <code>supabase/sql/clients_crm.sql</code>
@@ -55,7 +55,7 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
       Istniejące sprawy pozostają bez zmian.
     </div>}
     <div className="crm-head">
-      <div><h2>Kartoteka klientów</h2><p>Klienci prywatni, firmy, dane kontaktowe i powiązania ze sprawami.</p></div>
+      <div><h2>Kartoteka klientów</h2><p>Wspólna kartoteka kancelarii — wszyscy pracownicy mogą przeglądać, dodawać i aktualizować klientów.</p></div>
       {canManage && crmReady && <button className="crm-primary" onClick={() => setEditing({kind:'person'})}><Plus size={17}/> Nowy klient</button>}
     </div>
     {canManage && crmReady ? <>
