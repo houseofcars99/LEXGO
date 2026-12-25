@@ -92,7 +92,7 @@ begin
     raise exception 'INVALID_ITEM_DESCRIPTION';
   end if;
   v_vat:=v_item->>'vat';
-  if v_vat not in ('23','8','5','0','zw') then raise exception 'INVALID_VAT_RATE';end if;
+  if v_vat is null or v_vat not in ('23','8','5','0','zw') then raise exception 'INVALID_VAT_RATE';end if;
   if v_vat in ('0','zw') and length(btrim(coalesce(v_item->>'vat_basis','')))<5 then
     raise exception 'VAT_BASIS_REQUIRED';end if;
   begin
