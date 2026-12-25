@@ -30,6 +30,8 @@ function App() {
   const [form,setForm]=useState('');
   const [currentCase,setCurrentCase]=useState('');
   const inviteAttempted=useRef('');
+  const [inviteStatus,setInviteStatus]=useState({state:'idle',code:null});
+  const inviteToken=new URLSearchParams(window.location.search).get('invite');
   const selectedOrg=orgs.find(x=>x.id===orgId);
   const admin=data.members.some(m=>m.user_id===session?.user?.id&&m.role==='admin');
   const casesFiltered=data.cases.filter(x=>(x.title+' '+x.case_number+' '+x.client_name).toLowerCase().includes(search.toLowerCase()));
@@ -61,18 +63,31 @@ function App() {
     return()=>{active=false};
   },[session?.user?.id]);
   useEffect(()=>{
-    if(!db||!session?.user?.id){inviteAttempted.current='';return;}
+    if(!db||!session?.user?.id){
+      inviteAttempted.current='';
+      setInviteStatus({state:'idle',code:null});
+      return;
+    }
     const token=new URLSearchParams(window.location.search).get('invite');
     if(!token||inviteAttempted.current===token)return;
     inviteAttempted.current=token;
+    setInviteStatus({state:'checking',code:null});
     db.rpc('accept_team_invitation',{p_token:token}).then(async ({data:acceptedOrg,error:e})=>{
-      if(e){setError('Nie udało się zaakceptować zaproszenia: '+e.message+'. Sprawdź zgodność adresu e-mail i jego potwierdzenie.');return;}
+      if(e){
+        const code=String(e.message||'').match(/(INVITATION_OTHER_EMAIL|INVITATION_NOT_FOUND_OR_EXPIRED|CONFIRM_EMAIL_FIRST|ALREADY_MEMBER|INVALID_INVITATION)/)?.[0]||'UNEXPECTED_ERROR';
+        setInviteStatus({state:'error',code});
+        return;
+      }
       window.history.replaceState(null,'',window.location.pathname+window.location.hash);
+      setInviteStatus({state:'complete',code:null});
       setNotice('Dołączono do zespołu kancelarii. Witaj w LEXGO!');
       const {data:rows,error:err}=await db.from('organizations').select('id,name').order('created_at');
       if(err){setError('Zaproszenie przyjęte, ale nie odświeżono kancelarii: '+err.message);return;}
       setOrgs(rows||[]);setOrgId(acceptedOrg||rows?.[0]?.id||'');setTab('dashboard');
-    }).catch(e=>setError('Błąd przyjęcia zaproszenia: '+e.message));
+    }).catch(e=>{
+      setInviteStatus({state:'error',code:'UNEXPECTED_ERROR'});
+      setError('Błąd przyjęcia zaproszenia: '+(e.message||'połączenie z serwerem'));
+    });
   },[session?.user?.id]);
   async function refresh() {
     if(!db||!orgId)return;
@@ -142,7 +157,39 @@ function App() {
   const onForm=(fn)=>async e=>{e.preventDefault();await fn(new FormData(e.currentTarget));};
   if(!authReady)return <div className="lx-loading">LEXGO · Ładowanie…</div>;
   if(!db)return <div className="lx-loading"><h1>LEXGO</h1><p>Brak połączenia z Supabase.</p><code>VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY</code><p>Nie wprowadzaj danych klientów. Skonfiguruj środowisko testowe.</p></div>;
-  if(!session)return <Auth db={db}/>;
+  if(!session)return <Auth db={db} inviteMode={Boolean(inviteToken)}/>;
+  if(inviteToken){
+    const code=inviteStatus.code;
+    const wrongAccount=code==='INVITATION_OTHER_EMAIL';
+    const title=wrongAccount?'Jesteś zalogowany na inne konto':code==='CONFIRM_EMAIL_FIRST'?'Potwierdź adres e-mail':code==='ALREADY_MEMBER'?'Należysz już do tej kancelarii':'Zaproszenie nie zostało przyjęte';
+    const explanation=wrongAccount
+      ? 'Link jest aktywny, ale został wystawiony na inny adres e-mail. Wyloguj się i zaloguj lub zarejestruj kontem pracownika, na którego adres wystawiono zaproszenie.'
+      : code==='CONFIRM_EMAIL_FIRST'
+      ? 'Aby dołączyć do zespołu, potwierdź adres e-mail użyty przy rejestracji, a następnie otwórz ponownie otrzymany link.'
+      : code==='INVITATION_NOT_FOUND_OR_EXPIRED'||code==='INVALID_INVITATION'
+      ? 'Link jest błędny, wykorzystany, unieważniony albo wygasł. Poproś administratora o wygenerowanie nowego zaproszenia.'
+      : code==='ALREADY_MEMBER'
+      ? 'To konto jest już członkiem kancelarii. Przejdź do swojego pulpitu.'
+      : 'Nie udało się zweryfikować zaproszenia. Sprawdź połączenie i spróbuj ponownie.';
+    return <div className="lx-loading lx-invite-screen">
+      <h1>LEXGO · Zaproszenie do zespołu</h1>
+      {inviteStatus.state==='checking'||inviteStatus.state==='idle'
+        ? <p>Sprawdzam zaproszenie i uprawnienia konta…</p>
+        : <>
+          <h2>{title}</h2>
+          <p>{explanation}</p>
+          <p className="lx-invite-email">Zalogowano jako: <b>{session.user.email}</b></p>
+          <div className="lx-invite-buttons">
+            {code!=='ALREADY_MEMBER'&&<button className="lx-btn primary" onClick={()=>db.auth.signOut()}>
+              Wyloguj i przejdź do konta pracownika
+            </button>}
+            <button className="lx-btn" onClick={()=>window.location.assign(window.location.pathname)}>
+              Wróć do mojego pulpitu
+            </button>
+          </div>
+        </>}
+    </div>;
+  }
   const panels={
     case:<form className="lx-form" onSubmit={onForm(makeCase)}>
       {input('title','Nazwa sprawy','Przedmiot sprawy')}
@@ -208,7 +255,7 @@ function Feature({tab,org}){
   let [title,desc]=entries[tab];
   return <section className="lx-card lx-feature"><span className="lx-overline">MODUŁ W PRZYGOTOWANIU</span><h2>{title}</h2><p>{desc}</p><div className="lx-featurestatus"><AlertTriangle size={17}/> Bez połączenia produkcyjnego. Dane kancelarii: {org||'—'}.</div></section>;
 }
-function Auth({db}){
+function Auth({db,inviteMode=false}){
   const [register,setRegister]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[pendingEmail,setPendingEmail]=useState('');
   async function submit(e){
     e.preventDefault();setBusy(true);setError('');setMessage('');
@@ -235,12 +282,16 @@ function Auth({db}){
     if(!pendingEmail||busy)return;
     setBusy(true);setError('');setMessage('');
     try{
-      const response=await db.auth.resend({type:'signup',email:pendingEmail,options:{emailRedirectTo:window.location.origin}});
+      const response=await db.auth.resend({type:'signup',email:pendingEmail,options:{emailRedirectTo:window.location.origin+window.location.pathname+window.location.search}});
       if(response.error)throw response.error;
       setMessage('Supabase przyjął żądanie ponowienia wiadomości. To nie potwierdza dostarczenia e-maila. Sprawdź folder Spam. Ponawiaj tylko w razie potrzeby ze względu na limity wysyłki.');
     }catch(e){setError(e.message||'Nie udało się ponowić żądania wiadomości.');}finally{setBusy(false);}
   }
-  return <div className="lx-auth"><div className="lx-authleft"><div className="lx-brand"><span>§</span><div>LEXGO<small>KANCELARIA OS</small></div></div><h1>Wszystkie sprawy.<br/>Jedna przestrzeń.</h1><p>CRM, terminy, dokumenty i narzędzia AI dla kancelarii. Trwa budowa wersji SaaS.</p></div><div className="lx-authright"><div className="lx-authbox"><span className="lx-overline">DOSTĘP TESTOWY</span><h2>{register?'Rejestracja':'Zaloguj się'}</h2><div className="lx-alert"><AlertTriangle size={17}/> Wyłącznie dane testowe. Nie wprowadzaj prawdziwych akt.</div><form className="lx-form" onSubmit={submit}><label className="lx-label">E-mail<input type="email" name="email" required autoComplete="email"/></label><label className="lx-label">Hasło<input type="password" name="password" minLength={6} required autoComplete={register?'new-password':'current-password'}/></label><button className="lx-btn primary" disabled={busy}>{register?'Utwórz konto':'Zaloguj się'}</button></form>{error&&<p className="lx-error" role="alert">{error}</p>}{message&&<p className="lx-success" role="status">{message}</p>}{register&&pendingEmail&&<button className="lx-btn" style={{marginTop:12}} disabled={busy} onClick={resendConfirmation}>Ponów wiadomość potwierdzającą</button>}<div><button className="lx-textbtn" onClick={()=>{setRegister(!register);setError('');setMessage('');setPendingEmail('');}}>{register?'Mam już konto':'Utwórz konto testowe'}</button></div></div></div></div>;
+  return <div className="lx-auth"><div className="lx-authleft"><div className="lx-brand"><span>§</span><div>LEXGO<small>KANCELARIA OS</small></div></div><h1>Wszystkie sprawy.<br/>Jedna przestrzeń.</h1><p>CRM, terminy, dokumenty i narzędzia AI dla kancelarii. Trwa budowa wersji SaaS.</p></div><div className="lx-authright"><div className="lx-authbox"><span className="lx-overline">DOSTĘP TESTOWY</span><h2>{register?'Rejestracja':'Zaloguj się'}</h2>
+      {inviteMode&&<div className="lx-alert"><UsersRound size={17}/>
+        Otworzyłeś zaproszenie do zespołu. Zaloguj się lub utwórz konto <b>dokładnie na adres e-mail, na który szef kancelarii wystawił zaproszenie</b>. Nie zakładaj nowej kancelarii.
+      </div>}
+      <div className="lx-alert"><AlertTriangle size={17}/> Wyłącznie dane testowe. Nie wprowadzaj prawdziwych akt.</div><form className="lx-form" onSubmit={submit}><label className="lx-label">E-mail<input type="email" name="email" required autoComplete="email"/></label><label className="lx-label">Hasło<input type="password" name="password" minLength={6} required autoComplete={register?'new-password':'current-password'}/></label><button className="lx-btn primary" disabled={busy}>{register?'Utwórz konto':'Zaloguj się'}</button></form>{error&&<p className="lx-error" role="alert">{error}</p>}{message&&<p className="lx-success" role="status">{message}</p>}{register&&pendingEmail&&<button className="lx-btn" style={{marginTop:12}} disabled={busy} onClick={resendConfirmation}>Ponów wiadomość potwierdzającą</button>}<div><button className="lx-textbtn" onClick={()=>{setRegister(!register);setError('');setMessage('');setPendingEmail('');}}>{register?'Mam już konto':'Utwórz konto testowe'}</button></div></div></div></div>;
 }
 class AppErrorBoundary extends React.Component {
   constructor(props){super(props);this.state={crashed:false};}
