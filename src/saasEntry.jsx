@@ -24,6 +24,7 @@ const nice = v => v ? new Date(v + 'T12:00:00').toLocaleDateString('pl-PL') : '�
 function App() {
   const [session,setSession] = useState(null), [authReady,setAuthReady]=useState(false);
   const [orgs,setOrgs]=useState([]), [orgId,setOrgId]=useState('');
+  const [orgLoadState,setOrgLoadState]=useState('loading');
   const [data,setData]=useState(EMPTY), [tab,setTab]=useState('dashboard');
   const [busy,setBusy]=useState(false), [loading,setLoading]=useState(false);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [search,setSearch]=useState('');
@@ -52,14 +53,39 @@ function App() {
     return()=>{active=false;s.subscription.unsubscribe();};
   },[]);
   useEffect(()=>{
-    if(!db||!session){setOrgs([]);setOrgId('');setData(EMPTY);return;}
-    // Do not race invitation acceptance with the initial organization lookup.
-    if(new URLSearchParams(window.location.search).has('invite'))return;
+    if(!db||!session){
+      setOrgs([]);setOrgId('');setData(EMPTY);setOrgLoadState('loading');return;
+    }
+    // When a token is in the URL, the invitation effect below owns initial hydration.
+    if(new URLSearchParams(window.location.search).has('invite')){
+      setOrgLoadState('loading');
+      return;
+    }
     let active=true;
-    db.from('organizations').select('id,name').order('created_at').then(({data:rows,error:e})=>{
-      if(!active)return;if(e){setError(e.message);return;}
-      setOrgs(rows||[]);setOrgId(old=>(rows||[]).some(x=>x.id===old)?old:rows?.[0]?.id||'');
-    });
+    setOrgLoadState('loading');
+    db.from('organizations').select('id,name').order('created_at').then(async ({data:rows,error:e})=>{
+      if(!active)return;
+      if(e){setOrgLoadState('error');setError('Nie można pobrać kancelarii: '+e.message);return;}
+      // Distinguish a genuinely new account from missing organization access.
+      // An accepted employee must never be prompted to create another firm.
+      if(!rows?.length){
+        const {data:membershipRows,error:membershipError}=await db.from('memberships')
+          .select('organization_id').eq('user_id',session.user.id).limit(10);
+        if(!active)return;
+        if(membershipError){
+          setOrgLoadState('error');setError('Nie można sprawdzić członkostwa kancelarii: '+membershipError.message);
+          return;
+        }
+        if(membershipRows?.length){
+          setOrgLoadState('error');
+          setError('Twoje konto ma przypisaną kancelarię, ale nie udało się jej załadować. Spróbuj odświeżyć LEXGO.');
+          return;
+        }
+      }
+      setOrgs(rows||[]);
+      setOrgId(old=>(rows||[]).some(x=>x.id===old)?old:rows?.[0]?.id||'');
+      setOrgLoadState(rows?.length?'ready':'empty');
+    }).catch(e=>{if(active){setOrgLoadState('error');setError('Błąd wczytywania kancelarii: '+e.message);}});
     return()=>{active=false};
   },[session?.user?.id]);
   useEffect(()=>{
@@ -75,17 +101,47 @@ function App() {
     db.rpc('accept_team_invitation',{p_token:token}).then(async ({data:acceptedOrg,error:e})=>{
       if(e){
         const code=String(e.message||'').match(/(INVITATION_OTHER_EMAIL|INVITATION_NOT_FOUND_OR_EXPIRED|CONFIRM_EMAIL_FIRST|ALREADY_MEMBER|INVALID_INVITATION)/)?.[0]||'UNEXPECTED_ERROR';
+        // An already-consumed invitation must not trap a real member on an error page.
+        // Query memberships via RLS and, if the account belongs to an office, open it.
+        if(code==='INVITATION_NOT_FOUND_OR_EXPIRED'||code==='ALREADY_MEMBER'){
+          const {data:memberRows,error:memberErr}=await db.from('memberships')
+            .select('organization_id').eq('user_id',session.user.id).limit(10);
+          if(!memberErr&&memberRows?.length){
+            const {data:offices,error:officeErr}=await db.from('organizations')
+              .select('id,name').order('created_at');
+            if(!officeErr&&offices?.length){
+              window.history.replaceState(null,'',window.location.pathname+window.location.hash);
+              setOrgs(offices);
+              setOrgId(memberRows.find(m=>offices.some(o=>o.id===m.organization_id))?.organization_id||offices[0].id);
+              setOrgLoadState('ready');
+              setTab('dashboard');
+              setInviteStatus({state:'complete',code:null});
+              setNotice('Jesteś już członkiem kancelarii. Otworzono Twój pulpit.');
+              return;
+            }
+          }
+        }
         setInviteStatus({state:'error',code});
+        setOrgLoadState('error');
+        return;
+      }
+      const {data:rows,error:err}=await db.from('organizations').select('id,name').order('created_at');
+      if(err||!rows?.some(o=>o.id===acceptedOrg)){
+        setInviteStatus({state:'error',code:'UNEXPECTED_ERROR'});
+        setOrgLoadState('error');
+        setError('Zaproszenie przyjęto, ale nie udało się odczytać kancelarii. Otwórz ponownie LEXGO bez linku zaproszenia.');
         return;
       }
       window.history.replaceState(null,'',window.location.pathname+window.location.hash);
+      setOrgs(rows);
+      setOrgId(acceptedOrg);
+      setOrgLoadState('ready');
+      setTab('dashboard');
       setInviteStatus({state:'complete',code:null});
-      setNotice('Dołączono do zespołu kancelarii. Witaj w LEXGO!');
-      const {data:rows,error:err}=await db.from('organizations').select('id,name').order('created_at');
-      if(err){setError('Zaproszenie przyjęte, ale nie odświeżono kancelarii: '+err.message);return;}
-      setOrgs(rows||[]);setOrgId(acceptedOrg||rows?.[0]?.id||'');setTab('dashboard');
+      setNotice('Dołączono do zespołu kancelarii. Otworzono Twój pulpit!');
     }).catch(e=>{
       setInviteStatus({state:'error',code:'UNEXPECTED_ERROR'});
+      setOrgLoadState('error');
       setError('Błąd przyjęcia zaproszenia: '+(e.message||'połączenie z serwerem'));
     });
   },[session?.user?.id]);
@@ -124,7 +180,7 @@ function App() {
     }catch(e){setError(e.message||'Błąd odczytu danych.');}finally{setLoading(false);}
   }
   useEffect(()=>{setData(EMPTY);setCurrentCase('');if(orgId)refresh();},[orgId]);
-  async function makeOrg(fd){await execute(async()=>{await ensure(await db.rpc('create_organization',{org_name:words(fd.get('name'))}));const rows=await ensure(await db.from('organizations').select('id,name').order('created_at'));setOrgs(rows||[]);setOrgId(rows?.at(-1)?.id||'');},'Utworzono przestrzeń kancelarii.');}
+  async function makeOrg(fd){if(orgLoadState!=='empty'){setError('Nie można utworzyć kancelarii przed zakończeniem sprawdzania członkostwa.');return;} await execute(async()=>{await ensure(await db.rpc('create_organization',{org_name:words(fd.get('name'))}));const rows=await ensure(await db.from('organizations').select('id,name').order('created_at'));setOrgs(rows||[]);setOrgId(rows?.at(-1)?.id||'');},'Utworzono przestrzeń kancelarii.');}
   async function makeCase(fd){await execute(async()=>{
     const clientId = fd.get('client_id') || null;
     const selected = data.clients.find(c => c.id === clientId);
@@ -190,6 +246,13 @@ function App() {
         </>}
     </div>;
   }
+  if(orgLoadState==='loading')return <div className="lx-loading"><h1>LEXGO</h1><p>Wczytuję Twoją kancelarię i uprawnienia…</p></div>;
+  if(orgLoadState==='error')return <div className="lx-loading"><h1>LEXGO</h1>
+    <p>{error||'Nie udało się pobrać kancelarii. Nie twórz nowej przestrzeni.'}</p>
+    <button className="lx-btn primary" onClick={()=>window.location.assign(window.location.pathname)}>
+      Spróbuj ponownie otworzyć pulpit
+    </button>
+  </div>;
   const panels={
     case:<form className="lx-form" onSubmit={onForm(makeCase)}>
       {input('title','Nazwa sprawy','Przedmiot sprawy')}
