@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FilePlus2, FileText, FileDown, FolderClosed, AlertTriangle, ShieldCheck, LoaderCircle, RefreshCcw } from 'lucide-react';
+import { FilePlus2, FileText, FileDown, FolderClosed, AlertTriangle, ShieldCheck, LoaderCircle, RefreshCcw, CalendarClock, Pencil, Sparkles } from 'lucide-react';
 import './documents.css';
 import { uploadResumableFile } from './uploadResumable.js';
+import { analyzeDeadlineNotice } from './documentDeadlineAdvisor.mjs';
 
 const BUCKET = 'lexgo-case-documents';
 const STANDARD_UPLOAD_THRESHOLD = 6 * 1024 * 1024;
@@ -14,7 +15,8 @@ const readableSize = bytes => bytes < 1024 * 1024
   ? Math.ceil(bytes / 1024) + ' KB'
   : (bytes / (1024 * 1024)).toFixed(2) + ' MB';
 
-export default function DocumentsWorkspace({db,orgId,cases,userId}) {
+const emptyReaction=()=>({enabled:false,title:'',due_on:'',received_on:'',note:''});
+export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,focusCaseId='',focusDocumentId=''}) {
   const [caseId,setCaseId] = useState('');
   const [documents,setDocuments] = useState([]);
   const [loading,setLoading] = useState(false);
@@ -23,11 +25,15 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
   const [ready,setReady] = useState(false);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
+  const [reaction,setReaction]=useState(emptyReaction);
+  const [noticeText,setNoticeText]=useState('');
+  const [suggestion,setSuggestion]=useState(null);
+  const [editingAction,setEditingAction]=useState(null);
   const currentCase = useMemo(()=>cases.find(c=>c.id===caseId),[cases,caseId]);
 
   useEffect(()=>{
-    setCaseId(existing => cases.some(c=>c.id===existing) ? existing : (cases[0]?.id || ''));
-  },[orgId,cases]);
+    setCaseId(existing => focusCaseId&&cases.some(c=>c.id===focusCaseId)?focusCaseId:cases.some(c=>c.id===existing) ? existing : (cases[0]?.id || ''));
+  },[orgId,cases,focusCaseId]);
 
   useEffect(()=>{
     let active=true;
@@ -36,7 +42,7 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
     if(!orgId||!caseId)return;
     setLoading(true);
     db.from('case_documents')
-      .select('id,file_name,mime_type,size_bytes,status,created_by,created_at,storage_path')
+      .select('id,file_name,mime_type,size_bytes,status,created_by,created_at,storage_path,action_title,action_due_on,action_received_on,action_note,action_review_status')
       .eq('organization_id',orgId).eq('case_id',caseId)
       .order('created_at',{ascending:false})
       .then(({data,error:queryError})=>{
@@ -58,7 +64,7 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
   async function reload(){
     if(!orgId||!caseId)return;
     const response=await db.from('case_documents')
-      .select('id,file_name,mime_type,size_bytes,status,created_by,created_at,storage_path')
+      .select('id,file_name,mime_type,size_bytes,status,created_by,created_at,storage_path,action_title,action_due_on,action_received_on,action_note,action_review_status')
       .eq('organization_id',orgId).eq('case_id',caseId)
       .order('created_at',{ascending:false});
     if(response.error)throw response.error;
@@ -85,6 +91,14 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
         setError('Plik nie ma prawidłowego nagłówka PDF.');return;
       }
     }
+    if(reaction.enabled){
+      if(!reaction.due_on||reaction.title.trim().length<3){
+        setError('Wpisz czynność i datę wymaganej reakcji na dokument.');return;
+      }
+      if(reaction.title.length>180||reaction.note.length>1500){
+        setError('Czynność lub uzasadnienie są zbyt długie.');return;
+      }
+    }
     setBusy(true);
     setUploadProgress(0);
     try{
@@ -95,7 +109,12 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
           file_name:file.name,
           mime_type:mimeType,
           size_bytes:file.size,
-          created_by:userId
+          created_by:userId,
+          action_title:reaction.enabled?reaction.title.trim():null,
+          action_due_on:reaction.enabled?reaction.due_on:null,
+          action_received_on:reaction.enabled?(reaction.received_on||null):null,
+          action_note:reaction.enabled?reaction.note.trim():''
+
         }).select('id,storage_path').single();
       if(created.error)throw created.error;
       const item=created.data;
@@ -117,14 +136,53 @@ export default function DocumentsWorkspace({db,orgId,cases,userId}) {
         .select('id').single();
       if(finished.error)throw finished.error;
       await reload();
-      formElement.reset();
-      setNotice('Plik zapisano prywatnie w przypisanej sprawie.');
+      formElement.reset();setReaction(emptyReaction());setNoticeText('');setSuggestion(null);
+      setNotice(reaction.enabled
+        ?'Plik zapisano. Termin reakcji dodano do kalendarza kancelarii jako wymagający weryfikacji.'
+        :'Plik zapisano prywatnie w przypisanej sprawie.');
     }catch(e){
       setError('Przesyłanie nie zostało ukończone. '+(e.message||'Spróbuj ponownie.'));
       try{await reload();}catch(_){}
     }finally{setBusy(false);setUploadProgress(null);}
   }
 
+  function suggestDate(){
+    const result=analyzeDeadlineNotice(noticeText,reaction.received_on);
+    setSuggestion(result);
+    if(result.suggestedDate){
+      setReaction(old=>({...old,enabled:true,due_on:result.suggestedDate,
+       title:old.title||result.actionTitle}));
+    }
+  }
+  function beginEditAction(item){
+    setError('');setNotice('');
+    setEditingAction({
+      id:item.id,file_name:item.file_name,
+      title:item.action_title||'',due_on:item.action_due_on||'',
+      received_on:item.action_received_on||'',note:item.action_note||''
+    });
+  }
+  async function saveAction(e){
+    e.preventDefault();
+    if(!editingAction||busy)return;
+    const title=editingAction.title.trim(),due=editingAction.due_on||null;
+    if(due&&title.length<3){setError('Wpisz nazwę czynności wymagającej reakcji.');return;}
+    setBusy(true);setError('');setNotice('');
+    try{
+      const payload={
+        action_title:due?title:null,action_due_on:due,
+        action_received_on:editingAction.received_on||null,
+        action_note:editingAction.note.trim(),action_review_status:'needs_review'
+      };
+      const result=await db.from('case_documents').update(payload)
+        .eq('organization_id',orgId).eq('id',editingAction.id).eq('status','ready')
+        .select('id').single();
+      if(result.error)throw result.error;
+      await reload();setEditingAction(null);
+      setNotice(due?'Zaktualizowano termin reakcji oraz kalendarz.':'Usunięto termin reakcji z kalendarza.');
+    }catch(error){setError(error.message||'Nie można zapisać reakcji.');}
+    finally{setBusy(false);}
+  }
   async function download(item){
     setError('');setNotice('');
     if(busy||item.status!=='ready')return;
