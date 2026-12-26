@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {Archive,FolderOpen,Search,CheckCircle2,CalendarDays} from 'lucide-react';
 import './caseTaskArchive.css';
 
-export default function CaseTaskArchive({db,orgId,cases,memberName,onError}){
+export default function CaseTaskArchive({db,orgId,cases,memberName,onError,fixedCaseId=null}){
  const [records,setRecords]=useState([]),[loading,setLoading]=useState(true);
  const [caseFilter,setCaseFilter]=useState('all'),[query,setQuery]=useState('');
  useEffect(()=>{let active=true;setLoading(true);setRecords([]);
@@ -15,15 +15,16 @@ export default function CaseTaskArchive({db,orgId,cases,memberName,onError}){
   return()=>{active=false};
  },[db,orgId]);
  const visible=useMemo(()=>records.filter(r=>{
-  if(caseFilter!=='all'&&r.case_id!==caseFilter)return false;
+  if(fixedCaseId&&r.case_id!==fixedCaseId)return false;
+  if(!fixedCaseId&&caseFilter!=='all'&&r.case_id!==caseFilter)return false;
   const c=cases.find(x=>x.id===r.case_id);
   const search=[r.task_title,r.case_label,c?.case_number,c?.title,r.submission_note,r.approval_note].join(' ').toLowerCase();
   return search.includes(query.toLowerCase().trim());
- }),[records,cases,caseFilter,query]);
+ }),[records,cases,caseFilter,query,fixedCaseId]);
  return <section className="lx-card cta-workspace">
-  <header className="cta-header"><div><span className="lx-overline">AKTA SPRAW</span><h2><Archive size={20}/> Wykonane i zaakceptowane zadania</h2><p>Po zatwierdzeniu zadania automatycznie trafiają tutaj, bez utraty komentarzy i dat decyzji.</p></div><span className="cta-total">{records.length} w archiwum</span></header>
+  <header className="cta-header"><div><span className="lx-overline">AKTA SPRAW</span><h2><Archive size={20}/> Archiwum wykonanych zadań</h2><p>Zaakceptowane zadania tej sprawy wraz z komentarzami i datami decyzji.</p></div><span className="cta-total">{records.length} w archiwum</span></header>
   <div className="cta-filters">
-    <label>Sprawa<select value={caseFilter} onChange={e=>setCaseFilter(e.target.value)}><option value="all">Wszystkie sprawy</option>{cases.map(c=><option key={c.id} value={c.id}>{c.case_number||c.title}</option>)}</select></label>
+    {!fixedCaseId&&<label>Sprawa<select value={caseFilter} onChange={e=>setCaseFilter(e.target.value)}><option value="all">Wszystkie sprawy</option>{cases.map(c=><option key={c.id} value={c.id}>{c.case_number||c.title}</option>)}</select></label>}
     <label>Szukaj w aktach<div className="cta-search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Zadanie, sygnatura, komentarz..."/></div></label>
   </div>
   <div className="cta-list">
