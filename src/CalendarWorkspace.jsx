@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, Bell, Plus, Pencil, Trash2, FileText } from 'lucide-react';
 import './calendar.css';
+import {DEFAULT_COLORS,fetchCalendarColors,statusColor} from './CalendarColorSettings.jsx';
 
 const pad = n => String(n).padStart(2,'0');
 const iso = d => [d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
@@ -11,6 +12,11 @@ const reminderOffsets = [14,7,3,1,0];
 export default function CalendarWorkspace({db,orgId,cases,onError,userId,admin=false,onNewDeadline,onOpenDocument,onConfirmDeadline}) {
  const [month,setMonth]=useState(()=>new Date(new Date().getFullYear(),new Date().getMonth(),1));
  const [items,setItems]=useState([]);
+ const [colors,setColors]=useState(DEFAULT_COLORS);
+ useEffect(()=>{let active=true;if(!orgId||!userId)return;
+  fetchCalendarColors(db,orgId,userId).then(c=>{if(active)setColors(c)}).catch(e=>{if(active)onError?.(e.message)});
+  return()=>{active=false};
+ },[db,orgId,userId]);
  const [loading,setLoading]=useState(false);
  const [filter,setFilter]=useState('all');
  const [selected,setSelected]=useState(today());
@@ -116,12 +122,12 @@ export default function CalendarWorkspace({db,orgId,cases,onError,userId,admin=f
   <div className="calendar-grid" role="grid" aria-label="Kalendarz miesięczny">
    {['Pon','Wt','Śr','Czw','Pt','Sob','Nd'].map(d=><div className="calendar-weekday" key={d}>{d}</div>)}
    {cells.map((date,i)=><div key={i} className={'calendar-cell'+(!date?' calendar-blank':'')+(date===today()?' calendar-today':'')+(date===selected?' calendar-selected':'')}>
-    {date&&<button type="button" aria-label={'Dzień '+date} aria-pressed={date===selected} onClick={()=>setSelected(date)}><span>{Number(date.slice(-2))}</span>{visible.filter(x=>x.due_on===date).slice(0,3).map(x=><small key={x.kind+x.id} className={x.kind==='deadline'?'calendar-deadline':x.kind==='document'?'calendar-document':x.kind==='team'?'calendar-team':x.kind==='personal'?'calendar-personal':'calendar-task'} title={x.title}>{x.title}</small>)}{visible.filter(x=>x.due_on===date).length>3&&<em>+ więcej</em>}</button>}
+    {date&&<button type="button" aria-label={'Dzień '+date} aria-pressed={date===selected} onClick={()=>setSelected(date)}><span>{Number(date.slice(-2))}</span>{visible.filter(x=>x.due_on===date).slice(0,3).map(x=><small key={x.kind+x.id} className={x.kind==='deadline'?'calendar-deadline':x.kind==='document'?'calendar-document':x.kind==='team'?'calendar-team':x.kind==='personal'?'calendar-personal':'calendar-task'} style={{backgroundColor:statusColor(x.due_on,x.status,colors),color:'#fff'}} title={x.title}>{x.title}</small>)}{visible.filter(x=>x.due_on===date).length>3&&<em>+ więcej</em>}</button>}
    </div>)}
   </div>
   <div className="calendar-day-detail"><div className="calendar-detail-head"><h3>{new Intl.DateTimeFormat('pl-PL',{dateStyle:'full'}).format(dateOnly(selected))}</h3><button className="lx-btn small" type="button" onClick={newEvent}><Plus size={15}/> Dodaj</button></div>
    {loading?<p>Wczytywanie…</p>:chosen.length?chosen.map(x=><div key={x.kind+x.id}>
-    <span className={'calendar-type '+x.kind}>{x.kind==='deadline'?'Termin procesowy':x.kind==='task'?'Zadanie':x.kind==='document'?'Reakcja na dokument':x.kind==='team'?'Termin zespołu':'Mój termin'}</span>
+    <span className={'calendar-type '+x.kind} style={{backgroundColor:statusColor(x.due_on,x.status,colors),color:'#fff'}}>{x.kind==='deadline'?'Termin procesowy':x.kind==='task'?'Zadanie':x.kind==='document'?'Reakcja na dokument':x.kind==='team'?'Termin zespołu':'Mój termin'}</span>
     <strong>{x.title}</strong><small>{caseNames[x.case_id]||'Bez przypisanej sprawy'}
     {['deadline','document'].includes(x.kind)&&x.review_status!=='confirmed'?' · wymaga weryfikacji':''}
     {x.received_on?' · doręczenie: '+x.received_on:''}</small>
