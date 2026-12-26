@@ -434,7 +434,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
         <input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
           onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/>
       </label>
-    </div>}
+    </div>}}
     <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account||''} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
     <p className="lx-muted">Dane zostaną zapisane tylko w kancelarii i będą kopiowane do kolejnych projektów.</p>
     <button className="lx-btn primary" disabled={busy}><Save size={16}/> Zapisz dane sprzedawcy</button>
@@ -470,7 +470,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
         <input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
           onChange={e=>changeDraft('buyer_regon',e.target.value)}/>
       </label>
-    </div>
+    </div>}
     <label className="lx-label">Ulica i numer nabywcy
       <input required minLength={2} maxLength={250} value={draft.buyer_street||''}
         onChange={e=>changeDraft('buyer_street',e.target.value)} placeholder="ul. Przykładowa 12/3"/>
