@@ -19,3 +19,13 @@ Termin jest zapisany razem z datą doręczenia, podstawą, fragmentem źródła,
 ## Bezpieczeństwo
 
 Każda tabela danych kancelarii ma RLS. Dostęp wymaga członkostwa w kancelarii, a dostęp do spraw i zadań zależy od przydziału lub roli administratora. To podstawa prototypu, wymagająca audytu bezpieczeństwa przed użyciem rzeczywistych akt klientów. Nie umieszczaj prawdziwych danych w tym etapie.
+
+## Akceptacja zadań i kolory kalendarza
+
+Rozszerzenie schematu: `supabase/task_reviews_calendar_preferences.sql`. W istniejącym projekcie LEXGO zostało już zastosowane. W nowych instalacjach uruchom je **po** głównym schemacie i modułach zespołu. Nie uruchamiaj go ponownie w tym samym projekcie.
+
+Pracownik przydzielony do zadania może przekazać je do akceptacji wraz z notatką. Administrator zatwierdza lub zwraca do poprawy (z obowiązkowymi uwagami). Powrót do pracownika umożliwia ponowne przekazanie, a historia zdarzeń zachowuje każdą decyzję. Samo oddanie nie zmienia statusu na wykonane; robi to dopiero zatwierdzenie. Bezpośrednie aktualizowanie tabeli zadań zostało wyłączone dla klienta przeglądarkowego.
+
+Każdy użytkownik kancelarii może ustawić w Ustawieniach indywidualne kolory ważności terminów. Domyślne: dziś/przekroczone #DC3545, 1–3 dni #FF6A00, 4–7 dni #EAB308, ponad 7 dni #3B82F6, wykonane #16A34A. Preferencje przechowuje Supabase, nie lokalna przeglądarka.
+
+Wybór terminu reakcji na dokument jest ręczny; moduł nie korzysta z zewnętrznego API AI ani z automatycznych podpowiedzi dat.
