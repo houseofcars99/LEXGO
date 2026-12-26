@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Building2, Mail, Phone, Plus, Search, UserRound, X, Pencil, ShieldAlert } from 'lucide-react';
 import './clients.css';
+import {optionalRegistryNumber} from './invoiceDraft.mjs';
 
 const clean = value => String(value ?? '').trim();
 const prettyType = kind => kind === 'company' ? 'Firma / spółka' : 'Osoba fizyczna';
@@ -11,7 +12,7 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
   const [saving, setSaving] = useState(false);
   const legacyNames = useMemo(() => Array.from(new Set(cases.map(c => clean(c.client_name)).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'pl')), [cases]);
   const clients = useMemo(() => (records || []).filter(c =>
-    [c.display_name,c.email,c.phone,c.tax_id].join(' ').toLocaleLowerCase('pl').includes(query.toLocaleLowerCase('pl'))
+    [c.display_name,c.email,c.phone,c.tax_id,c.address,c.krs,c.regon].join(' ').toLocaleLowerCase('pl').includes(query.toLocaleLowerCase('pl'))
   ).sort((a,b)=>a.display_name.localeCompare(b.display_name,'pl')), [records,query]);
 
   async function save(event) {
@@ -23,13 +24,19 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
     const email = clean(form.get('email'));
     const phone = clean(form.get('phone'));
     const taxId = clean(form.get('taxId'));
+    const address=clean(form.get('address'));
+    let krs,regon;
+    try{
+      krs=optionalRegistryNumber(form.get('krs'),'krs');
+      regon=optionalRegistryNumber(form.get('regon'),'regon');
+    }catch(error){onError(error.message);return;}
     if (displayName.length < 2 || displayName.length > 200 ||
         !['person','company'].includes(kind) ||
-        email.length > 254 || phone.length > 40 || taxId.length > 40) {
+        email.length > 254 || phone.length > 40 || taxId.length > 40 || address.length > 500) {
       onError('Sprawdź nazwę i długość wpisanych pól.');
       return;
     }
-    const values = {display_name:displayName,kind,email:email||null,phone:phone||null,tax_id:taxId||null};
+    const values = {display_name:displayName,kind,email:email||null,phone:phone||null,tax_id:taxId||null,address:address||null,krs:krs||null,regon:regon||null};
     setSaving(true);
     try {
       const response = editing?.id
@@ -60,7 +67,7 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
     </div>
     {canManage && crmReady ? <>
       <div className="crm-search"><Search size={17}/>
-        <input aria-label="Wyszukaj klienta" placeholder="Szukaj po nazwie, e-mailu, telefonie lub NIP…" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <input aria-label="Wyszukaj klienta" placeholder="Szukaj po nazwie, e-mailu, NIP, KRS lub REGON…" value={query} onChange={e=>setQuery(e.target.value)}/>
         <span>{clients.length} kartotek</span>
       </div>
       <div className="crm-list">
@@ -73,6 +80,9 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
               {client.email && <span><Mail size={14}/>{client.email}</span>}
               {client.phone && <span><Phone size={14}/>{client.phone}</span>}
               {client.tax_id && <span>NIP / ID: {client.tax_id}</span>}
+              {client.krs && <span>KRS: {client.krs}</span>}
+              {client.regon && <span>REGON: {client.regon}</span>}
+              {client.address && <span>Adres: {client.address}</span>}
             </div>
           </div>
           <button className="crm-edit" onClick={()=>setEditing(client)} aria-label={'Edytuj: '+client.display_name}><Pencil size={16}/> Edytuj</button>
@@ -99,6 +109,12 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
           <label>E-mail<input name="email" type="email" maxLength={254} defaultValue={editing.email||''} placeholder="test@example.invalid"/></label>
           <div className="crm-fields"><label>Telefon<input name="phone" maxLength={40} defaultValue={editing.phone||''}/></label>
             <label>NIP / identyfikator<input name="taxId" maxLength={40} defaultValue={editing.tax_id||''}/></label></div>
+          <label>Adres do dokumentów i faktur<textarea name="address" rows={2} maxLength={500}
+            defaultValue={editing.address||''} placeholder="Ulica, nr, kod pocztowy, miejscowość"/></label>
+          <div className="crm-fields">
+            <label>KRS (opcjonalnie)<input name="krs" inputMode="numeric" maxLength={13} defaultValue={editing.krs||''} placeholder="10 cyfr"/></label>
+            <label>REGON (opcjonalnie)<input name="regon" inputMode="numeric" maxLength={18} defaultValue={editing.regon||''} placeholder="9 lub 14 cyfr"/></label>
+          </div>
           <p>Wersja testowa. Nie zapisuj rzeczywistych danych klientów.</p>
           <button className="crm-primary" disabled={saving}>{saving?'Zapisywanie…':'Zapisz klienta'}</button>
         </form>

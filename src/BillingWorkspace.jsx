@@ -1,13 +1,14 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2,Pencil,History} from 'lucide-react';
-import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals} from './invoiceDraft.mjs';
+import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals,optionalRegistryNumber,clientToInvoiceBuyer} from './invoiceDraft.mjs';
 import './team.css';
 
 const money=(v,curr='PLN')=>new Intl.NumberFormat('pl-PL',{style:'currency',currency:curr}).format(Number(v||0));
 const localToday=()=>new Date().toLocaleDateString('sv-SE');
-const defaultSeller={legal_name:'',address:'',nip:'',bank_account:''};
+const defaultSeller={legal_name:'',address:'',nip:'',bank_account:'',krs:'',regon:''};
+const emptyBuyer=()=>({client_id:'',buyer_name:'',buyer_address:'',buyer_nip:'',buyer_krs:'',buyer_regon:''});
 const initialDraft=()=>({
- buyer_name:'',buyer_address:'',buyer_nip:'',
+ ...emptyBuyer(),
  issue_date:localToday(),sale_date:localToday(),due_on:localToday(),
  payment_method:'przelew',notes:'',
  items:[{id:1,description:'Usługa prawna',quantity:'1',unit_net:'500.00',vat:'23',vat_basis:''}]
@@ -32,8 +33,14 @@ function DraftPaper({row}){
     <div><small>Termin zapłaty</small><b>{row.due_on}</b></div>
    </div>
    <div className="invoice-paper-parties">
-    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{seller.address}</p><p>NIP: {seller.nip}</p></div>
-    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{data.buyer_address}</p><p>{data.buyer_nip?'NIP: '+data.buyer_nip:'Osoba fizyczna / brak NIP'}</p></div>
+    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{seller.address}</p>
+      <p>NIP: {seller.nip}</p>
+      {seller.krs&&<p>KRS: {seller.krs}</p>}
+      {seller.regon&&<p>REGON: {seller.regon}</p>}</div>
+    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{data.buyer_address}</p>
+      <p>{data.buyer_nip?'NIP: '+data.buyer_nip:'Brak podanego NIP'}</p>
+      {data.buyer_krs&&<p>KRS: {data.buyer_krs}</p>}
+      {data.buyer_regon&&<p>REGON: {data.buyer_regon}</p>}</div>
    </div>
    <table className="invoice-paper-items"><thead><tr>
     <th>Lp.</th><th>Nazwa usługi</th><th>Ilość</th><th>Cena netto</th><th>VAT</th><th>Netto</th><th>VAT kwota</th><th>Brutto</th>
@@ -67,9 +74,11 @@ function DraftPaper({row}){
 }
 export default function BillingWorkspace({db,orgId,admin,userId}){
  const [rows,setRows]=useState([]),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
+ const [clientRecords,setClientRecords]=useState([]);
  const [showForm,setShowForm]=useState(false),[showDraft,setShowDraft]=useState(false),[showSeller,setShowSeller]=useState(false);
  const [editingManual,setEditingManual]=useState(null),[editingDraft,setEditingDraft]=useState(null);
  const [manualData,setManualData]=useState({net:'',vat:'23',currency:'PLN'});
+ const [manualBuyer,setManualBuyer]=useState(emptyBuyer);
  const [historyRow,setHistoryRow]=useState(null),[historyEntries,setHistoryEntries]=useState([]),[historyLoading,setHistoryLoading]=useState(false);
  const [seller,setSeller]=useState(defaultSeller),[sellerSaved,setSellerSaved]=useState(false);
  const [draft,setDraft]=useState(initialDraft);
@@ -77,19 +86,24 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
  const [printRow,setPrintRow]=useState(null),[error,setError]=useState(''),[message,setMessage]=useState('');
  const [paidEdits,setPaidEdits]=useState({});
  async function refresh(){
-  if(!admin||!orgId){setRows([]);setSellerSaved(false);return;}
+  if(!admin||!orgId){setRows([]);setSellerSaved(false);setClientRecords([]);return;}
   setLoading(true);
   try{
-   const [list,s]=await Promise.all([
+   const [list,s,clientsResult]=await Promise.all([
     db.from('billing_invoices')
-      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at')
+      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_address,buyer_nip,buyer_krs,buyer_regon')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
-      .select('legal_name,address,nip,bank_account').eq('organization_id',orgId).maybeSingle()
+      .select('legal_name,address,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
+    db.from('clients')
+      .select('id,kind,display_name,tax_id,address,krs,regon')
+      .eq('organization_id',orgId).order('display_name').limit(1000)
    ]);
    if(list.error)throw list.error;
    if(s.error)throw s.error;
-   setRows(list.data||[]);setSeller(s.data||defaultSeller);setSellerSaved(Boolean(s.data));
+   if(clientsResult.error)throw clientsResult.error;
+   setRows(list.data||[]);setSeller({...defaultSeller,...(s.data||{})});setSellerSaved(Boolean(s.data));
+   setClientRecords(clientsResult.data||[]);
   }catch(e){setError('Odczyt rejestru finansowego: '+e.message)}
   finally{setLoading(false);}
  }
@@ -110,6 +124,16 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   setNextItemId(v=>v+1);
  }
 
+ function applyClientToDraft(id){
+   const client=clientRecords.find(c=>c.id===id);
+   if(!client){setDraft(old=>({...old,client_id:''}));return;}
+   setDraft(old=>({...old,...clientToInvoiceBuyer(client)}));
+ }
+ function applyClientToManual(id){
+   const client=clientRecords.find(c=>c.id===id);
+   if(!client){setManualBuyer(old=>({...old,client_id:''}));return;}
+   setManualBuyer(old=>({...old,...clientToInvoiceBuyer(client)}));
+ }
  function openManualEdit(row){
   setError('');setMessage('');
   setManualData({
@@ -117,11 +141,20 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     vat:row.vat_rate||'23',
     currency:row.currency||'PLN'
   });
+  setManualBuyer({
+    client_id:row.client_id||'',
+    buyer_name:row.customer_name||'',
+    buyer_address:row.buyer_address||'',
+    buyer_nip:row.buyer_nip||'',
+    buyer_krs:row.buyer_krs||'',
+    buyer_regon:row.buyer_regon||''
+  });
   setEditingManual(row);setShowForm(true);
  }
  function openNewManual(){
   setError('');setMessage('');
   setManualData({net:'',vat:'23',currency:'PLN'});
+  setManualBuyer(emptyBuyer());
   setEditingManual(null);
   setShowForm(true);
  }
@@ -139,6 +172,9 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    buyer_name:String(d.buyer_name||row.customer_name),
    buyer_address:String(d.buyer_address||''),
    buyer_nip:String(d.buyer_nip||''),
+   buyer_krs:String(d.buyer_krs||''),
+   buyer_regon:String(d.buyer_regon||''),
+   client_id:String(d.client_id||row.client_id||''),
    issue_date:String(d.issue_date||row.issue_date),
    sale_date:String(d.sale_date||row.issue_date),
    due_on:String(d.due_on||row.due_on||row.issue_date),
@@ -170,6 +206,8 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const before=entry.previous_data||{},after=entry.current_data||{};
   const fields={
    invoice_number:'Numer w rejestrze',customer_name:'Kontrahent',
+   client_id:'Wybrany klient',buyer_address:'Adres nabywcy',
+   buyer_nip:'NIP nabywcy',buyer_krs:'KRS nabywcy',buyer_regon:'REGON nabywcy',
    issue_date:'Data',due_on:'Termin płatności',currency:'Waluta',
    net_amount:'Kwota netto',vat_rate:'Stawka VAT',vat_amount:'Kwota VAT',
    gross_amount:'Kwota brutto',amount_paid:'Wpłacono',notes:'Uwagi'
@@ -186,7 +224,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   e.preventDefault();if(!admin)return;
   setBusy(true);setError('');setMessage('');
   try{
-   const normalized={...seller,legal_name:seller.legal_name.trim(),address:seller.address.trim(),nip:validateNip(seller.nip),bank_account:seller.bank_account.trim()};
+   const normalized={...seller,legal_name:seller.legal_name.trim(),address:seller.address.trim(),
+    nip:validateNip(seller.nip),
+    krs:optionalRegistryNumber(seller.krs,'krs')||null,
+    regon:optionalRegistryNumber(seller.regon,'regon')||null,
+    bank_account:seller.bank_account.trim()};
    if(normalized.legal_name.length<2||normalized.address.length<5)throw Error('Uzupełnij nazwę i adres sprzedawcy');
    const {error:e}=await db.from('billing_seller_profiles').upsert({
      organization_id:orgId,...normalized,updated_by:userId,updated_at:new Date().toISOString()
@@ -209,7 +251,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    const newId=editingDraft?data:(Array.isArray(data)?data[0]?.draft_id:null);
    if(!newId)throw Error('Nie udało się potwierdzić zapisu projektu w bazie.');
    const {data:record,error:readError}=await db.from('billing_invoices').select(
-    'id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at'
+    'id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_address,buyer_nip,buyer_krs,buyer_regon'
    ).eq('organization_id',orgId).eq('id',newId).single();
    if(readError)throw readError;
    setShowDraft(false);setDraft(initialDraft());setNextItemId(2);setEditingDraft(null);
@@ -225,13 +267,21 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const fd=new FormData(e.currentTarget);
   try{
    const calculated=manualTaxTotals(manualData.net,manualData.vat);
+   const name=String(manualBuyer.buyer_name||'').trim();
+   const address=String(manualBuyer.buyer_address||'').trim();
+   const nip=validateNip(manualBuyer.buyer_nip,{optional:true});
+   const krs=optionalRegistryNumber(manualBuyer.buyer_krs,'krs');
+   const regon=optionalRegistryNumber(manualBuyer.buyer_regon,'regon');
+   if(address.length>500)throw Error('Adres kontrahenta może mieć maksymalnie 500 znaków.');
    const gross=calculated.grossCents/100;
    const paid=Number(fd.get('amount_paid')||0);
    if(!Number.isFinite(paid)||paid<0||paid>gross||Math.round(paid*100)/100!==paid)
     throw Error('Wpłata musi być nieujemną kwotą brutto w pełnych groszach, nie większą od kwoty rozliczenia.');
    const fields={
     invoice_number:String(fd.get('invoice_number')||'').trim(),
-    customer_name:String(fd.get('customer_name')||'').trim(),
+    customer_name:name,
+    client_id:manualBuyer.client_id||null,
+    buyer_address:address||null,buyer_nip:nip||null,buyer_krs:krs||null,buyer_regon:regon||null,
     issue_date:fd.get('issue_date'),due_on:fd.get('due_on')||null,
     currency:manualData.currency,net_amount:calculated.netCents/100,vat_rate:calculated.vatRate,gross_amount:gross,amount_paid:paid,
     notes:String(fd.get('notes')||'').trim()
@@ -304,7 +354,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
      const pending=Number(r.gross_amount)-Number(r.amount_paid);
      const dirty=paidEdits[r.id]!==undefined;
      return <tr key={r.id}>
-      <td><b>{r.invoice_number}</b></td><td>{r.customer_name}</td>
+      <td><b>{r.invoice_number}</b></td>
+      <td>{r.customer_name}
+       {(r.buyer_krs||r.buyer_regon)&&<small className="team-billing-sub">
+        {r.buyer_krs?'KRS '+r.buyer_krs:''}{r.buyer_krs&&r.buyer_regon?' · ':''}{r.buyer_regon?'REGON '+r.buyer_regon:''}
+       </small>}</td>
       <td>{r.issue_date}<small className="team-billing-sub">Do {r.due_on||'—'}</small></td>
       <td><b>{money(r.gross_amount,r.currency)}</b>
        {!isDraft&&r.net_amount!=null&&
@@ -331,7 +385,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     <label className="lx-label">Pełna nazwa prawna<input value={seller.legal_name} minLength={2} maxLength={200} required onChange={e=>setSeller(o=>({...o,legal_name:e.target.value}))}/></label>
     <label className="lx-label">Adres siedziby / działalności<textarea required rows={3} minLength={5} maxLength={500} value={seller.address} onChange={e=>setSeller(o=>({...o,address:e.target.value}))}/></label>
     <label className="lx-label">NIP (10 cyfr)<input value={seller.nip} required maxLength={15} onChange={e=>setSeller(o=>({...o,nip:e.target.value}))}/></label>
-    <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">KRS sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/></label>
+      <label className="lx-label">REGON sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/></label>
+    </div>
+    <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account||''} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
     <p className="lx-muted">Dane zostaną zapisane tylko w kancelarii i będą kopiowane do kolejnych projektów.</p>
     <button className="lx-btn primary" disabled={busy}><Save size={16}/> Zapisz dane sprzedawcy</button>
    </form></div>
@@ -340,9 +398,20 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="lx-cardhead"><h2>{editingDraft?"Edytuj projekt "+editingDraft.invoice_number:"Nowy projekt faktury"}</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
    <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form className="lx-form" onSubmit={createDraft}>
     <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. {editingDraft?"Numer projektu pozostanie bez zmian. Przy zapisie zostanie zastosowany aktualny profil sprzedawcy i utworzony wpis w historii zmian.":"Numer PROJ/ROK/NNNNN zostanie nadany automatycznie."}</p>
+    <label className="lx-label">Wybierz nabywcę z zakładki „Klienci”
+      <select value={draft.client_id||''} onChange={e=>applyClientToDraft(e.target.value)}>
+        <option value="">Wpisz ręcznie / bez powiązania z kartoteką</option>
+        {clientRecords.map(c=><option key={c.id} value={c.id}>{c.display_name}{c.tax_id?' · '+c.tax_id:''}</option>)}
+      </select>
+    </label>
+    <p className="lx-muted">Wybór klienta uzupełni nazwę, zapisany adres, KRS i REGON oraz NIP, o ile identyfikator w kartotece jest prawidłowym NIP. Pola można poprawić dla tego projektu bez zmieniania kartoteki.</p>
     <div className="invoice-form-grid">
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
+    </div>
+    <div className="invoice-form-grid">
+      <label className="lx-label">KRS nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>changeDraft('buyer_krs',e.target.value)}/></label>
+      <label className="lx-label">REGON nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>changeDraft('buyer_regon',e.target.value)}/></label>
     </div>
     <label className="lx-label">Adres nabywcy<textarea required rows={2} maxLength={500} minLength={5} value={draft.buyer_address} onChange={e=>changeDraft('buyer_address',e.target.value)}/></label>
     <div className="invoice-form-grid thirds">
@@ -381,7 +450,34 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="lx-cardhead"><h2>{editingManual?"Edytuj rozliczenie "+editingManual.invoice_number:"Wpisz rozliczenie"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
    <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
     <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80} defaultValue={editingManual?.invoice_number||""}/></label>
-    <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
+    <label className="lx-label">Wybierz kontrahenta z zakładki „Klienci”
+      <select value={manualBuyer.client_id||''} onChange={e=>applyClientToManual(e.target.value)}>
+        <option value="">Wpisz ręcznie / bez powiązania z kartoteką</option>
+        {clientRecords.map(c=><option key={c.id} value={c.id}>{c.display_name}{c.tax_id?' · '+c.tax_id:''}</option>)}
+      </select>
+    </label>
+    <p className="lx-muted">Zapisany klient uzupełni dostępne dane, ale możesz poprawić je tylko dla tego rozliczenia.</p>
+    <label className="lx-label">Kontrahent
+      <input name="customer_name" required minLength={2} maxLength={200} value={manualBuyer.buyer_name}
+        onChange={e=>setManualBuyer(old=>({...old,buyer_name:e.target.value}))}/>
+    </label>
+    <label className="lx-label">Adres nabywcy (opcjonalnie)
+      <textarea rows={2} maxLength={500} value={manualBuyer.buyer_address}
+        onChange={e=>setManualBuyer(old=>({...old,buyer_address:e.target.value}))}/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">NIP nabywcy (opcjonalnie)
+        <input value={manualBuyer.buyer_nip} maxLength={15} onChange={e=>setManualBuyer(old=>({...old,buyer_nip:e.target.value}))}/>
+      </label>
+      <label className="lx-label">KRS nabywcy (opcjonalnie)
+        <input inputMode="numeric" value={manualBuyer.buyer_krs} maxLength={13} placeholder="10 cyfr"
+          onChange={e=>setManualBuyer(old=>({...old,buyer_krs:e.target.value}))}/>
+      </label>
+      <label className="lx-label">REGON nabywcy (opcjonalnie)
+        <input inputMode="numeric" value={manualBuyer.buyer_regon} maxLength={18} placeholder="9 lub 14 cyfr"
+          onChange={e=>setManualBuyer(old=>({...old,buyer_regon:e.target.value}))}/>
+      </label>
+    </div>
     <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
     <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
     <div className="invoice-form-grid">
