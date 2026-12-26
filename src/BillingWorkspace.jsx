@@ -425,16 +425,16 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       </label>
     </div>
     <label className="lx-label">NIP (10 cyfr)<input value={seller.nip} required maxLength={15} onChange={e=>setSeller(o=>({...o,nip:e.target.value}))}/></label>
-    <div className="invoice-form-grid">
-      <label className="lx-label">KRS sprzedawcy (spółka / osoba prawna)
+    {seller.seller_kind==='company'&&<div className="invoice-form-grid">
+      <label className="lx-label">KRS sprzedawcy (opcjonalnie)
         <input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr"
-          disabled={seller.seller_kind!=='company'} onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/>
+          onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/>
       </label>
-      <label className="lx-label">REGON sprzedawcy (spółka / osoba prawna)
+      <label className="lx-label">REGON sprzedawcy (opcjonalnie)
         <input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
-          disabled={seller.seller_kind!=='company'} onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/>
+          onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/>
       </label>
-    </div>
+    </div>}
     <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account||''} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
     <p className="lx-muted">Dane zostaną zapisane tylko w kancelarii i będą kopiowane do kolejnych projektów.</p>
     <button className="lx-btn primary" disabled={busy}><Save size={16}/> Zapisz dane sprzedawcy</button>
@@ -461,14 +461,14 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
         <option value="company">Spółka / osoba prawna</option>
       </select>
     </label>
-    <div className="invoice-form-grid">
-      <label className="lx-label">KRS nabywcy (spółka / osoba prawna)
+    {draft.buyer_kind==='company'&&<div className="invoice-form-grid">
+      <label className="lx-label">KRS nabywcy (opcjonalnie)
         <input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr"
-          disabled={draft.buyer_kind!=='company'} onChange={e=>changeDraft('buyer_krs',e.target.value)}/>
+          onChange={e=>changeDraft('buyer_krs',e.target.value)}/>
       </label>
-      <label className="lx-label">REGON nabywcy (spółka / osoba prawna)
+      <label className="lx-label">REGON nabywcy (opcjonalnie)
         <input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
-          disabled={draft.buyer_kind!=='company'} onChange={e=>changeDraft('buyer_regon',e.target.value)}/>
+          onChange={e=>changeDraft('buyer_regon',e.target.value)}/>
       </label>
     </div>
     <label className="lx-label">Ulica i numer nabywcy
@@ -556,16 +556,16 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <label className="lx-label">NIP nabywcy (opcjonalnie)
         <input value={manualBuyer.buyer_nip} maxLength={15} onChange={e=>setManualBuyer(old=>({...old,buyer_nip:e.target.value}))}/>
       </label>
-      <label className="lx-label">KRS nabywcy (spółka / osoba prawna)
-        <input inputMode="numeric" value={manualBuyer.buyer_krs} maxLength={13} placeholder="10 cyfr"
-          disabled={manualBuyer.buyer_kind!=='company'}
-          onChange={e=>setManualBuyer(old=>({...old,buyer_krs:e.target.value}))}/>
-      </label>
-      <label className="lx-label">REGON nabywcy (spółka / osoba prawna)
-        <input inputMode="numeric" value={manualBuyer.buyer_regon} maxLength={18} placeholder="9 lub 14 cyfr"
-          disabled={manualBuyer.buyer_kind!=='company'}
-          onChange={e=>setManualBuyer(old=>({...old,buyer_regon:e.target.value}))}/>
-      </label>
+      {manualBuyer.buyer_kind==='company'&&<>
+        <label className="lx-label">KRS nabywcy (opcjonalnie)
+          <input inputMode="numeric" value={manualBuyer.buyer_krs} maxLength={13} placeholder="10 cyfr"
+            onChange={e=>setManualBuyer(old=>({...old,buyer_krs:e.target.value}))}/>
+        </label>
+        <label className="lx-label">REGON nabywcy (opcjonalnie)
+          <input inputMode="numeric" value={manualBuyer.buyer_regon} maxLength={18} placeholder="9 lub 14 cyfr"
+            onChange={e=>setManualBuyer(old=>({...old,buyer_regon:e.target.value}))}/>
+        </label>
+      </>}
     </div>
     <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
     <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
