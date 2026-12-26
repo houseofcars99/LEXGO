@@ -301,7 +301,7 @@ function App() {
             userId={session.user.id} admin={admin} onError={setError}
             onNewDeadline={()=>setForm('deadline')}
             onOpenDocument={(caseId,documentId)=>{setCurrentCase(caseId);setFocusedDocumentId(documentId);setTab('documents');}}/>}
-          {tab==='documents'&&<DocumentsWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id}
+          {tab==='documents'&&<DocumentsWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} admin={admin}
             focusCaseId={currentCase} focusDocumentId={focusedDocumentId}/>}
           {tab==='ai'&&<LexgoAIWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} canManage={admin}/>}
           {tab==='billing'&&admin&&<BillingWorkspace db={db} orgId={orgId} admin={admin} userId={session.user.id}/>}
