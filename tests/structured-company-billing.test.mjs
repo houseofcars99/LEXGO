@@ -70,10 +70,10 @@ test('client and invoice UI separates street postcode city and gates KRS REGON o
  assert.match(clients,/name="street"/);
  assert.match(clients,/name="postal_code"/);
  assert.match(clients,/name="city"/);
- assert.match(clients,/disabled=\{editing\.kind!=='company'\}/);
- assert.match(billing,/disabled=\{seller\.seller_kind!=='company'\}/);
- assert.match(billing,/disabled=\{draft\.buyer_kind!=='company'\}/);
- assert.match(billing,/disabled=\{manualBuyer\.buyer_kind!=='company'\}/);
+ assert.match(clients,/editing\.kind==='company'&&<div className="crm-fields">/);
+ assert.match(billing,/seller\.seller_kind==='company'&&<div className="invoice-form-grid">/);
+ assert.match(billing,/draft\.buyer_kind==='company'&&<div className="invoice-form-grid">/);
+ assert.match(billing,/manualBuyer\.buyer_kind==='company'&&<>/);
  assert.match(billing,/function changeDraftKind\(kind\)/);
  assert.match(billing,/function changeManualKind\(kind\)/);
  assert.match(billing,/function changeSellerKind\(kind\)/);
