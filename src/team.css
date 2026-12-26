@@ -118,3 +118,16 @@
  .invoice-paper-parties,.invoice-paper-dates,.invoice-paper-payment,.invoice-paper-summary,.invoice-paper-total{break-inside:avoid}
  .invoice-paper-items tr{break-inside:avoid}
 }
+
+
+/* Editing and audit history for administrator-only billing records. */
+.invoice-record-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:340px}
+.invoice-record-actions>.lx-btn.small{flex-shrink:0}
+.invoice-record-actions .team-payment-editor{min-width:185px}
+.invoice-history-modal{width:min(650px,100%)}
+.invoice-change-list{display:grid;gap:11px}
+.invoice-change-item{border:1px solid #e4e9f2;border-radius:10px;padding:13px 15px;background:#fafcff}
+.invoice-change-item b{display:block;color:#2d496b;font-size:12px}
+.invoice-change-item small{display:block;color:#74869f;font-size:10px;overflow-wrap:anywhere;line-height:1.55;margin-top:5px}
+.invoice-change-item p{font-size:11px;line-height:1.55;color:#3a5675;margin:8px 0}
+@media(max-width:740px){.invoice-record-actions{min-width:240px}.invoice-record-actions .team-payment-editor{min-width:0}}
