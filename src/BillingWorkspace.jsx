@@ -404,11 +404,36 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="lx-cardhead"><h2>Dane sprzedawcy (kancelarii)</h2><button className="lx-btn" type="button" onClick={()=>setShowSeller(false)}>Zamknij</button></div>
    <div className="lx-modalbody"><form className="lx-form" onSubmit={saveSeller}>
     <label className="lx-label">Pełna nazwa prawna<input value={seller.legal_name} minLength={2} maxLength={200} required onChange={e=>setSeller(o=>({...o,legal_name:e.target.value}))}/></label>
-    <label className="lx-label">Adres siedziby / działalności<textarea required rows={3} minLength={5} maxLength={500} value={seller.address} onChange={e=>setSeller(o=>({...o,address:e.target.value}))}/></label>
+    <label className="lx-label">Typ sprzedawcy
+      <select value={seller.seller_kind||'person'} onChange={e=>changeSellerKind(e.target.value)}>
+        <option value="person">Osoba fizyczna</option>
+        <option value="company">Spółka / osoba prawna</option>
+      </select>
+    </label>
+    <label className="lx-label">Ulica i numer
+      <input required minLength={2} maxLength={250} value={seller.street||''}
+        onChange={e=>setSeller(o=>({...o,street:e.target.value}))} placeholder="ul. Przykładowa 12/3"/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kod pocztowy
+        <input required pattern="[0-9]{2}-[0-9]{3}" maxLength={6} value={seller.postal_code||''}
+          onChange={e=>setSeller(o=>({...o,postal_code:e.target.value}))} placeholder="00-000"/>
+      </label>
+      <label className="lx-label">Miejscowość
+        <input required minLength={2} maxLength={120} value={seller.city||''}
+          onChange={e=>setSeller(o=>({...o,city:e.target.value}))} placeholder="Wrocław"/>
+      </label>
+    </div>
     <label className="lx-label">NIP (10 cyfr)<input value={seller.nip} required maxLength={15} onChange={e=>setSeller(o=>({...o,nip:e.target.value}))}/></label>
     <div className="invoice-form-grid">
-      <label className="lx-label">KRS sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/></label>
-      <label className="lx-label">REGON sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/></label>
+      <label className="lx-label">KRS sprzedawcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr"
+          disabled={seller.seller_kind!=='company'} onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/>
+      </label>
+      <label className="lx-label">REGON sprzedawcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
+          disabled={seller.seller_kind!=='company'} onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/>
+      </label>
     </div>
     <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account||''} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
     <p className="lx-muted">Dane zostaną zapisane tylko w kancelarii i będą kopiowane do kolejnych projektów.</p>
@@ -430,11 +455,36 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
     </div>
+    <label className="lx-label">Typ nabywcy
+      <select value={draft.buyer_kind||'person'} onChange={e=>changeDraftKind(e.target.value)}>
+        <option value="person">Osoba fizyczna</option>
+        <option value="company">Spółka / osoba prawna</option>
+      </select>
+    </label>
     <div className="invoice-form-grid">
-      <label className="lx-label">KRS nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>changeDraft('buyer_krs',e.target.value)}/></label>
-      <label className="lx-label">REGON nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>changeDraft('buyer_regon',e.target.value)}/></label>
+      <label className="lx-label">KRS nabywcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr"
+          disabled={draft.buyer_kind!=='company'} onChange={e=>changeDraft('buyer_krs',e.target.value)}/>
+      </label>
+      <label className="lx-label">REGON nabywcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
+          disabled={draft.buyer_kind!=='company'} onChange={e=>changeDraft('buyer_regon',e.target.value)}/>
+      </label>
     </div>
-    <label className="lx-label">Adres nabywcy<textarea required rows={2} maxLength={500} minLength={5} value={draft.buyer_address} onChange={e=>changeDraft('buyer_address',e.target.value)}/></label>
+    <label className="lx-label">Ulica i numer nabywcy
+      <input required minLength={2} maxLength={250} value={draft.buyer_street||''}
+        onChange={e=>changeDraft('buyer_street',e.target.value)} placeholder="ul. Przykładowa 12/3"/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kod pocztowy
+        <input required pattern="[0-9]{2}-[0-9]{3}" maxLength={6} value={draft.buyer_postal_code||''}
+          onChange={e=>changeDraft('buyer_postal_code',e.target.value)} placeholder="00-000"/>
+      </label>
+      <label className="lx-label">Miejscowość
+        <input required minLength={2} maxLength={120} value={draft.buyer_city||''}
+          onChange={e=>changeDraft('buyer_city',e.target.value)} placeholder="Wrocław"/>
+      </label>
+    </div>
     <div className="invoice-form-grid thirds">
       <label className="lx-label">Data projektu<input type="date" required value={draft.issue_date} onChange={e=>changeDraft('issue_date',e.target.value)}/></label>
       <label className="lx-label">Data wykonania usługi<input type="date" required value={draft.sale_date} onChange={e=>changeDraft('sale_date',e.target.value)}/></label>
@@ -482,20 +532,38 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <input name="customer_name" required minLength={2} maxLength={200} value={manualBuyer.buyer_name}
         onChange={e=>setManualBuyer(old=>({...old,buyer_name:e.target.value}))}/>
     </label>
-    <label className="lx-label">Adres nabywcy (opcjonalnie)
-      <textarea rows={2} maxLength={500} value={manualBuyer.buyer_address}
-        onChange={e=>setManualBuyer(old=>({...old,buyer_address:e.target.value}))}/>
+    <label className="lx-label">Typ kontrahenta
+      <select value={manualBuyer.buyer_kind||'person'} onChange={e=>changeManualKind(e.target.value)}>
+        <option value="person">Osoba fizyczna</option>
+        <option value="company">Spółka / osoba prawna</option>
+      </select>
     </label>
+    <label className="lx-label">Ulica i numer nabywcy
+      <input maxLength={250} value={manualBuyer.buyer_street||''}
+        onChange={e=>setManualBuyer(old=>({...old,buyer_street:e.target.value}))} placeholder="ul. Przykładowa 12/3"/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kod pocztowy
+        <input pattern="[0-9]{2}-[0-9]{3}" maxLength={6} value={manualBuyer.buyer_postal_code||''}
+          onChange={e=>setManualBuyer(old=>({...old,buyer_postal_code:e.target.value}))} placeholder="00-000"/>
+      </label>
+      <label className="lx-label">Miejscowość
+        <input maxLength={120} value={manualBuyer.buyer_city||''}
+          onChange={e=>setManualBuyer(old=>({...old,buyer_city:e.target.value}))} placeholder="Wrocław"/>
+      </label>
+    </div>
     <div className="invoice-form-grid">
       <label className="lx-label">NIP nabywcy (opcjonalnie)
         <input value={manualBuyer.buyer_nip} maxLength={15} onChange={e=>setManualBuyer(old=>({...old,buyer_nip:e.target.value}))}/>
       </label>
-      <label className="lx-label">KRS nabywcy (opcjonalnie)
+      <label className="lx-label">KRS nabywcy (spółka / osoba prawna)
         <input inputMode="numeric" value={manualBuyer.buyer_krs} maxLength={13} placeholder="10 cyfr"
+          disabled={manualBuyer.buyer_kind!=='company'}
           onChange={e=>setManualBuyer(old=>({...old,buyer_krs:e.target.value}))}/>
       </label>
-      <label className="lx-label">REGON nabywcy (opcjonalnie)
+      <label className="lx-label">REGON nabywcy (spółka / osoba prawna)
         <input inputMode="numeric" value={manualBuyer.buyer_regon} maxLength={18} placeholder="9 lub 14 cyfr"
+          disabled={manualBuyer.buyer_kind!=='company'}
           onChange={e=>setManualBuyer(old=>({...old,buyer_regon:e.target.value}))}/>
       </label>
     </div>
