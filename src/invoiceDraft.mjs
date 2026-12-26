@@ -68,3 +68,18 @@ export function prepareDraft(payload){
  draftTotals(p.items);
  return p;
 }
+
+
+// Manual settlement: the entered amount is NET, and VAT/gross are calculated
+// in integer currency subunits. No tax rate is selected automatically by law.
+export function manualTaxTotals(netAmount,vatRate){
+ const rate=String(vatRate);
+ if(!VAT_RATES.includes(rate))throw Error('Wybierz prawidłową stawkę VAT.');
+ const net=BigInt(parseParts(netAmount,2,'kwota netto'));
+ if(net<=0n)throw Error('Kwota netto musi być większa od zera.');
+ const percentage=rate==='zw'?0n:BigInt(rate);
+ const vat=(net*percentage+50n)/100n;
+ const gross=net+vat;
+ if(gross>99999999900n)throw Error('Kwota brutto jest zbyt wysoka.');
+ return {netCents:Number(net),vatCents:Number(vat),grossCents:Number(gross),vatRate:rate};
+}
