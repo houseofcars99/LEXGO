@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
-import { LayoutDashboard, BriefcaseBusiness, Users, UsersRound, ListTodo, CalendarDays, FileText, BrainCircuit, Receipt, Link2, Settings, LogOut, Plus, ShieldCheck, RefreshCcw, AlertTriangle, Search, Check, Clock3 } from 'lucide-react';
+import { LayoutDashboard, BriefcaseBusiness, Users, UsersRound, ListTodo, CalendarDays, FileText, BrainCircuit, Receipt, Link2, Settings, LogOut, Plus, ShieldCheck, RefreshCcw, AlertTriangle, Search, Check, Clock3, Pencil } from 'lucide-react';
 import './saas.css';
 import ClientsWorkspace from './ClientsWorkspace.jsx';
 import DocumentsWorkspace from './DocumentsWorkspace.jsx';
@@ -11,6 +11,7 @@ import TeamWorkspace from './TeamWorkspace.jsx';
 import BillingWorkspace from './BillingWorkspace.jsx';
 import TaskReviewWorkspace from './TaskReviewWorkspace.jsx';
 import CaseFilesWorkspace, {CASE_TYPES} from './CaseFilesWorkspace.jsx';
+import CaseEditModal from './CaseEditModal.jsx';
 import CalendarColorSettings from './CalendarColorSettings.jsx';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -33,6 +34,7 @@ function App() {
   const [busy,setBusy]=useState(false), [loading,setLoading]=useState(false);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [search,setSearch]=useState('');
   const [form,setForm]=useState('');
+  const [editingCaseId,setEditingCaseId]=useState(null);
   const [currentCase,setCurrentCase]=useState('');
   const [focusedDocumentId,setFocusedDocumentId]=useState('');
   const inviteAttempted=useRef('');
@@ -296,7 +298,18 @@ function App() {
             <div className="lx-grid"><section className="lx-card"><div className="lx-cardhead"><h2>Ostatnie sprawy</h2><button onClick={()=>setTab('cases')}>Wszystkie</button></div>{data.cases.slice(0,6).map(c=><div className="lx-row" key={c.id}><div><b>{c.title}</b><small>{c.case_number||'Bez sygnatury'} · {c.client_name||'Bez klienta'}</small></div><span className="lx-badge">Sprawa</span></div>)}{!data.cases.length&&<p className="lx-empty">Brak spraw. Dodaj pierwszą w module Sprawy.</p>}</section>
             <section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania zespołu':'Moje zadania'}</h2><button onClick={()=>setTab('tasks')}>Zadania</button></div>{openTasks.slice(0,6).map(t=><div className="lx-row" key={t.id}><div><b>{t.title}</b><small>{nice(t.due_on)} · {byCase(t.case_id)?.case_number||'Sprawa'}{admin?' · '+memberName(t.assignee_id):''}</small></div><Clock3 size={17}/></div>)}{!openTasks.length&&<p className="lx-empty">Brak otwartych zadań.</p>}</section></div>
           </>}
-          {tab==='cases'&&<><section className="lx-card"><div className="lx-cardhead"><h2>Rejestr spraw</h2>{admin&&<button className="lx-btn primary" onClick={()=>setForm('case')}><Plus size={15}/> Dodaj sprawę</button>}</div><div className="lx-search"><Search size={17}/><input placeholder="Szukaj po sygnaturze, kliencie lub przedmiocie" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="lx-table"><table><thead><tr><th>Sygnatura</th><th>Przedmiot</th><th>Klient</th><th>Rodzaj sprawy</th></tr></thead><tbody>{casesFiltered.map(c=><tr key={c.id}><td>{c.case_number||'—'}</td><td>{c.title}</td><td>{c.client_name||'—'}</td><td><span className="lx-case-kind"><i style={{background:CASE_TYPES[c.case_type]?.color||CASE_TYPES.other.color}}/>{CASE_TYPES[c.case_type]?.label||CASE_TYPES.other.label}</span></td></tr>)}</tbody></table></div>{!casesFiltered.length&&<p className="lx-empty">Brak spraw pasujących do wyszukiwania.</p>}</section></>}
+          {tab==='cases'&&<section className="lx-card">
+  <div className="lx-cardhead"><h2>Rejestr spraw</h2>{admin&&<button className="lx-btn primary" onClick={()=>setForm('case')}><Plus size={15}/> Dodaj sprawę</button>}</div>
+  <div className="lx-search"><Search size={17}/><input placeholder="Szukaj po sygnaturze, kliencie lub przedmiocie" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+  <div className="lx-table"><table><thead><tr><th>Sygnatura</th><th>Przedmiot</th><th>Klient</th><th>Rodzaj sprawy</th><th>Sąd</th>{admin&&<th>Akcje</th>}</tr></thead>
+  <tbody>{casesFiltered.map(c=><tr key={c.id}>
+    <td>{c.case_number||'—'}</td><td>{c.title}</td><td>{c.client_name||'—'}</td>
+    <td><span className="lx-case-kind"><i style={{background:CASE_TYPES[c.case_type]?.color||CASE_TYPES.other.color}}/>{CASE_TYPES[c.case_type]?.label||CASE_TYPES.other.label}</span></td>
+    <td>{c.court_name||'—'}</td>
+    {admin&&<td><button className="lx-btn small" type="button" onClick={()=>{clear();setEditingCaseId(c.id)}}><Pencil size={14}/> Edytuj</button></td>}
+  </tr>)}</tbody></table></div>
+  {!casesFiltered.length&&<p className="lx-empty">Brak spraw pasujących do wyszukiwania.</p>}
+ </section>}
           {tab==='files'&&<CaseFilesWorkspace db={db} orgId={orgId} cases={data.cases} admin={admin} userId={session.user.id} memberName={memberName} onError={setError} onSuccess={setNotice} onReload={refresh}/>}
           {tab==='clients'&&<ClientsWorkspace
             db={db} orgId={orgId} records={data.clients} cases={data.cases}
@@ -323,6 +336,11 @@ function App() {
         <p className="lx-footer">LEXGO SaaS Alpha · Bez połączeń KSeF, PI ani zewnętrznego AI · Projekt nieprzeznaczony do danych rzeczywistych.</p>
       </div>
     </main>
+    {admin&&editingCaseId&&data.cases.some(c=>c.id===editingCaseId)&&<CaseEditModal
+      key={editingCaseId} db={db} orgId={orgId} item={data.cases.find(c=>c.id===editingCaseId)}
+      clients={data.clients} crmReady={data.crmReady}
+      onClose={()=>setEditingCaseId(null)} onSaved={async()=>{await refresh();setNotice('Zaktualizowano dane sprawy.')}}
+      onError={setError}/>}
     {form&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setForm('')}}><section className="lx-modal"><div className="lx-cardhead"><h2>{form==='case'?'Nowa sprawa':form==='task'?'Nowe zadanie':'Nowy termin'}</h2><button className="lx-btn" onClick={()=>setForm('')}>Zamknij</button></div><div className="lx-modalbody">{panels[form]}</div></section></div>}
   </div>;
 }
