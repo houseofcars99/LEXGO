@@ -5,6 +5,7 @@ import { LayoutDashboard, BriefcaseBusiness, Users, UsersRound, ListTodo, Calend
 import './saas.css';
 import ClientsWorkspace from './ClientsWorkspace.jsx';
 import DocumentsWorkspace from './DocumentsWorkspace.jsx';
+import CalendarWorkspace from './CalendarWorkspace.jsx';
 import LexgoAIWorkspace from './LexgoAIWorkspace.jsx';
 import TeamWorkspace from './TeamWorkspace.jsx';
 import BillingWorkspace from './BillingWorkspace.jsx';
@@ -14,7 +15,7 @@ const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MENU = [
   ['dashboard','Pulpit',LayoutDashboard],['cases','Sprawy',BriefcaseBusiness],['clients','Klienci',Users],
-  ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['deadlines','Terminy',CalendarDays],['documents','Dokumenty',FileText],
+  ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['deadlines','Kalendarz',CalendarDays],['documents','Dokumenty',FileText],
   ['ai','LEXGO AI',BrainCircuit],['billing','Rozliczenia',Receipt],['integrations','Integracje',Link2],['settings','Ustawienia',Settings]
 ];
 const EMPTY = {cases:[],tasks:[],deadlines:[],members:[],profiles:[],clients:[],crmReady:false};
@@ -30,6 +31,7 @@ function App() {
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [search,setSearch]=useState('');
   const [form,setForm]=useState('');
   const [currentCase,setCurrentCase]=useState('');
+  const [focusedDocumentId,setFocusedDocumentId]=useState('');
   const inviteAttempted=useRef('');
   const [inviteStatus,setInviteStatus]=useState({state:'idle',code:null});
   const inviteToken=new URLSearchParams(window.location.search).get('invite');
@@ -295,8 +297,13 @@ function App() {
           {tab==='team'&&<TeamWorkspace db={db} orgId={orgId} members={data.members} userId={session.user.id} admin={admin} onReload={refresh} onError={setError} onSuccess={setNotice}/>}
           
           {tab==='tasks'&&<section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania całego zespołu':'Moje zadania'}</h2>{admin&&<button className="lx-btn primary" disabled={!data.cases.length} onClick={()=>setForm('task')}><Plus size={15}/> Przydziel zadanie</button>}</div>{data.tasks.filter(t=>admin||t.assignee_id===session.user.id).map(t=><div className="lx-row" key={t.id}><div><b className={t.status==='done'?'lx-done':''}>{t.title}</b><small>{byCase(t.case_id)?.case_number||'Sprawa'} · {nice(t.due_on)} · {memberName(t.assignee_id)}</small></div><div className="lx-taskactions">{admin&&<label className="lx-assignee">Przypisano<select aria-label={'Pracownik odpowiedzialny za '+t.title} value={t.assignee_id||''} onChange={e=>assignTask(t,e.target.value)} disabled={busy}>{!t.assignee_id&&<option value="">Nieprzypisane</option>}{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}</option>)}</select></label>}<button className="lx-btn small" disabled={busy} onClick={()=>markTask(t)}>{t.status==='done'?<><Check size={14}/> Wykonane</>:t.status==='doing'?'Zakończ zadanie':'Oznacz wykonanie'}</button></div></div>)}{!data.tasks.filter(t=>admin||t.assignee_id===session.user.id).length&&<p className="lx-empty">Brak zadań przypisanych do tego konta.</p>}</section>}
-          {tab==='deadlines'&&<section className="lx-card"><div className="lx-cardhead"><h2>Terminy procesowe</h2><button className="lx-btn primary" disabled={!data.cases.length} onClick={()=>setForm('deadline')}><Plus size={15}/> Dodaj termin</button></div>{data.deadlines.map(d=><div className="lx-row" key={d.id}><div><b>{d.title}</b><small>Do {nice(d.due_on)} · doręczenie: {nice(d.received_on)} · {byCase(d.case_id)?.case_number||'Sprawa'}</small></div>{d.review_status==='confirmed'?<span className="lx-badge green">Zatwierdzony</span>:<button className="lx-btn small" disabled={busy} onClick={()=>confirmDeadline(d)}>Zatwierdź</button>}</div>)}{!data.deadlines.length&&<p className="lx-empty">Brak terminów. Wprowadź termin ręcznie po sprawdzeniu dokumentów.</p>}</section>}
-          {tab==='documents'&&<DocumentsWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id}/>}
+          {tab==='deadlines'&&<CalendarWorkspace db={db} orgId={orgId} cases={data.cases}
+            userId={session.user.id} admin={admin} onError={setError}
+            onNewDeadline={()=>setForm('deadline')}
+            onConfirmDeadline={(id)=>{const entry=data.deadlines.find(d=>d.id===id);if(entry)confirmDeadline(entry);}}
+            onOpenDocument={(caseId,documentId)=>{setCurrentCase(caseId);setFocusedDocumentId(documentId);setTab('documents');}}/>}
+          {tab==='documents'&&<DocumentsWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} admin={admin}
+            focusCaseId={currentCase} focusDocumentId={focusedDocumentId}/>}
           {tab==='ai'&&<LexgoAIWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} canManage={admin}/>}
           {tab==='billing'&&admin&&<BillingWorkspace db={db} orgId={orgId} admin={admin} userId={session.user.id}/>}
           {tab==='billing'&&!admin&&<section className="lx-card lx-feature"><h2>Brak dostępu</h2><p>Rozliczenia i faktury są dostępne wyłącznie dla szefa kancelarii.</p></section>}
