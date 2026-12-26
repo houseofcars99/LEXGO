@@ -9,13 +9,15 @@ import CalendarWorkspace from './CalendarWorkspace.jsx';
 import LexgoAIWorkspace from './LexgoAIWorkspace.jsx';
 import TeamWorkspace from './TeamWorkspace.jsx';
 import BillingWorkspace from './BillingWorkspace.jsx';
+import TaskReviewWorkspace from './TaskReviewWorkspace.jsx';
+import CalendarColorSettings from './CalendarColorSettings.jsx';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MENU = [
   ['dashboard','Pulpit',LayoutDashboard],['cases','Sprawy',BriefcaseBusiness],['clients','Klienci',Users],
-  ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['deadlines','Kalendarz',CalendarDays],['documents','Dokumenty',FileText],
+  ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['documents','Dokumenty',FileText],['deadlines','Kalendarz',CalendarDays],
   ['ai','LEXGO AI',BrainCircuit],['billing','Rozliczenia',Receipt],['integrations','Integracje',Link2],['settings','Ustawienia',Settings]
 ];
 const EMPTY = {cases:[],tasks:[],deadlines:[],members:[],profiles:[],clients:[],crmReady:false};
@@ -296,7 +298,9 @@ function App() {
             onError={setError} onSuccess={setNotice}/>}
           {tab==='team'&&<TeamWorkspace db={db} orgId={orgId} members={data.members} userId={session.user.id} admin={admin} onReload={refresh} onError={setError} onSuccess={setNotice}/>}
           
-          {tab==='tasks'&&<section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania całego zespołu':'Moje zadania'}</h2>{admin&&<button className="lx-btn primary" disabled={!data.cases.length} onClick={()=>setForm('task')}><Plus size={15}/> Przydziel zadanie</button>}</div>{data.tasks.filter(t=>admin||t.assignee_id===session.user.id).map(t=><div className="lx-row" key={t.id}><div><b className={t.status==='done'?'lx-done':''}>{t.title}</b><small>{byCase(t.case_id)?.case_number||'Sprawa'} · {nice(t.due_on)} · {memberName(t.assignee_id)}</small></div><div className="lx-taskactions">{admin&&<label className="lx-assignee">Przypisano<select aria-label={'Pracownik odpowiedzialny za '+t.title} value={t.assignee_id||''} onChange={e=>assignTask(t,e.target.value)} disabled={busy}>{!t.assignee_id&&<option value="">Nieprzypisane</option>}{data.members.map(m=><option key={m.user_id} value={m.user_id}>{memberName(m.user_id)}</option>)}</select></label>}<button className="lx-btn small" disabled={busy} onClick={()=>markTask(t)}>{t.status==='done'?<><Check size={14}/> Wykonane</>:t.status==='doing'?'Zakończ zadanie':'Oznacz wykonanie'}</button></div></div>)}{!data.tasks.filter(t=>admin||t.assignee_id===session.user.id).length&&<p className="lx-empty">Brak zadań przypisanych do tego konta.</p>}</section>}
+          {tab==='tasks'&&<TaskReviewWorkspace db={db} orgId={orgId} tasks={data.tasks} cases={data.cases} members={data.members}
+            userId={session.user.id} admin={admin} busy={busy} memberName={memberName}
+            onAssign={assignTask} onNew={()=>setForm('task')} onReload={refresh} onError={setError} onSuccess={setNotice}/>}
           {tab==='deadlines'&&<CalendarWorkspace db={db} orgId={orgId} cases={data.cases}
             userId={session.user.id} admin={admin} onError={setError}
             onNewDeadline={()=>setForm('deadline')}
@@ -307,7 +311,8 @@ function App() {
           {tab==='ai'&&<LexgoAIWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} canManage={admin}/>}
           {tab==='billing'&&admin&&<BillingWorkspace db={db} orgId={orgId} admin={admin} userId={session.user.id}/>}
           {tab==='billing'&&!admin&&<section className="lx-card lx-feature"><h2>Brak dostępu</h2><p>Rozliczenia i faktury są dostępne wyłącznie dla szefa kancelarii.</p></section>}
-          {['integrations','settings'].includes(tab)&&<Feature tab={tab} org={selectedOrg?.name} />}
+          {tab==='settings'&&<CalendarColorSettings db={db} orgId={orgId} userId={session.user.id} onError={setError} onSuccess={setNotice}/>}
+          {tab==='integrations'&&<Feature tab={tab} org={selectedOrg?.name} />}
         </>}
         <p className="lx-footer">LEXGO SaaS Alpha · Bez połączeń KSeF, PI ani zewnętrznego AI · Projekt nieprzeznaczony do danych rzeczywistych.</p>
       </div>
