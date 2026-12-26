@@ -19,10 +19,12 @@ test('KRS and REGON are optional, normalized and checked for expected lengths',(
 });
 
 test('saved office client fills invoice buyer data without treating non-NIP identifiers as valid NIP',()=>{
- const c={id:'11111111-1111-4111-8111-111111111111',display_name:'Firma testowa',
+ const c={id:'11111111-1111-4111-8111-111111111111',kind:'company',display_name:'Firma testowa',
   tax_id:'1234563218',address:'ul. Testowa 4, Warszawa',krs:'0000123456',regon:'123456789'};
  assert.deepEqual(clientToInvoiceBuyer(c),{
-  client_id:c.id,buyer_name:c.display_name,buyer_address:c.address,
+  client_id:c.id,buyer_kind:'company',
+  buyer_name:c.display_name,buyer_address:c.address,
+  buyer_street:'ul. Testowa 4',buyer_postal_code:'',buyer_city:'Warszawa',
   buyer_nip:'1234563218',buyer_krs:'0000123456',buyer_regon:'123456789'
  });
  assert.equal(clientToInvoiceBuyer({...c,tax_id:'dowolne ID'}).buyer_nip,'');
@@ -43,17 +45,19 @@ test('draft payload normalizes buyer registry fields and preserves selected clie
 });
 
 test('client registry persists address, KRS and REGON and loads them after login',()=>{
- assert.match(clients,/name="address"/);
+ assert.match(clients,/name="street"/);
+ assert.match(clients,/name="postal_code"/);
+ assert.match(clients,/name="city"/);
  assert.match(clients,/name="krs"/);
  assert.match(clients,/name="regon"/);
  assert.match(clients,/optionalRegistryNumber\(form\.get\('krs'\)/);
  assert.match(clients,/optionalRegistryNumber\(form\.get\('regon'\)/);
- assert.match(entry,/select\('id,organization_id,kind,display_name,email,phone,tax_id,address,krs,regon'\)/);
+ assert.match(entry,/select\('id,organization_id,kind,display_name,email,phone,tax_id,address,street,postal_code,city,krs,regon'\)/);
 });
 test('both invoice drafts and manual settlements allow choosing clients and editing copied buyer details',()=>{
  assert.match(billing,/function applyClientToDraft\(id\)/);
  assert.match(billing,/function applyClientToManual\(id\)/);
- assert.match(billing,/select\('id,kind,display_name,tax_id,address,krs,regon'\)/);
+ assert.match(billing,/select\('id,kind,display_name,tax_id,address,street,postal_code,city,krs,regon'\)/);
  assert.match(billing,/Wybierz nabywcę z zakładki „Klienci”/);
  assert.match(billing,/Wybierz kontrahenta z zakładki „Klienci”/);
  assert.match(billing,/buyer_krs:.*\|\|null,buyer_regon:.*\|\|null/);

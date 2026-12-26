@@ -65,17 +65,66 @@ export function optionalRegistryNumber(value,type){
  }else throw Error('Nieznany rodzaj identyfikatora.');
  return digits;
 }
+
+export function addressParts(record={},prefix=''){
+ const val=(key)=>String(record[prefix+key]??'').trim();
+ const street=val('street'),postal_code=val('postal_code'),city=val('city');
+ if(street||postal_code||city)return {street,postal_code,city};
+ const legacy=String(record[prefix+'address']||'').trim();
+ if(!legacy)return {street:'',postal_code:'',city:''};
+ // Recognize only common Polish address layouts; never invent missing postcodes.
+ const full=legacy.match(/^(.+?)[,\n]\s*(\d{2}-\d{3})\s+([^,\n]+)$/);
+ if(full)return {street:full[1].trim(),postal_code:full[2],city:full[3].trim()};
+ const noPostal=legacy.match(/^(.+?)[,\n]\s*([^,\n]+)$/);
+ if(noPostal)return {street:noPostal[1].trim(),postal_code:'',city:noPostal[2].trim()};
+ return {street:legacy,postal_code:'',city:''};
+}
+export function normalizeAddress(street,postal_code,city,{required=false}={}){
+ const result={
+  street:String(street||'').trim(),
+  postal_code:String(postal_code||'').trim(),
+  city:String(city||'').trim()
+ };
+ if(result.street.length>250||result.city.length>120)
+  throw Error('Ulica lub miejscowość ma zbyt wiele znaków.');
+ if(result.postal_code&&!/^\d{2}-\d{3}$/.test(result.postal_code))
+  throw Error('Kod pocztowy musi mieć format 00-000.');
+ if(required&&(
+  result.street.length<2||result.city.length<2||!result.postal_code
+ ))throw Error('Uzupełnij ulicę, kod pocztowy (00-000) i miejscowość.');
+ return result;
+}
+export function displayAddress({street='',postal_code='',city='',address=''}={}){
+ const first=String(street||'').trim(),post=String(postal_code||'').trim(),town=String(city||'').trim();
+ if(first||post||town)return [first,[post,town].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+ return String(address||'').trim();
+}
+export function changeEntityKind(entity,kind){
+ if(!['person','company'].includes(kind))throw Error('Niepoprawny typ kontrahenta.');
+ return {...entity,kind,krs:kind==='company'?String(entity.krs||''):'',regon:kind==='company'?String(entity.regon||''):''};
+}
+
 export function clientToInvoiceBuyer(client){
- if(!client)return {client_id:'',buyer_name:'',buyer_address:'',buyer_nip:'',buyer_krs:'',buyer_regon:''};
+ if(!client)return {
+  client_id:'',buyer_kind:'person',buyer_name:'',buyer_address:'',
+  buyer_street:'',buyer_postal_code:'',buyer_city:'',
+  buyer_nip:'',buyer_krs:'',buyer_regon:''
+ };
  let nip='';
  try{nip=validateNip(client.tax_id,{optional:true});}catch{nip='';}
+ const address=addressParts(client);
+ const kind=client.kind==='company'?'company':'person';
  return {
   client_id:client.id||'',
+  buyer_kind:kind,
   buyer_name:client.display_name||'',
-  buyer_address:client.address||'',
+  buyer_address:displayAddress({...address,address:client.address}),
+  buyer_street:address.street,
+  buyer_postal_code:address.postal_code,
+  buyer_city:address.city,
   buyer_nip:nip,
-  buyer_krs:optionalRegistryNumber(client.krs,'krs'),
-  buyer_regon:optionalRegistryNumber(client.regon,'regon')
+  buyer_krs:kind==='company'?optionalRegistryNumber(client.krs,'krs'):'',
+  buyer_regon:kind==='company'?optionalRegistryNumber(client.regon,'regon'):''
  };
 }
 export function prepareDraft(payload){
@@ -83,6 +132,20 @@ export function prepareDraft(payload){
  p.buyer_name=String(p.buyer_name||'').trim();
  p.buyer_address=String(p.buyer_address||'').trim();
  p.buyer_nip=validateNip(p.buyer_nip,{optional:true});
+ const explicitKind=String(p.buyer_kind||'');
+ p.buyer_kind=explicitKind||((p.buyer_krs||p.buyer_regon)?'company':'person');
+ if(!['person','company'].includes(p.buyer_kind))throw Error('Wybierz prawidłowy typ nabywcy.');
+ const parsed=addressParts({
+  street:p.buyer_street,postal_code:p.buyer_postal_code,city:p.buyer_city,
+  address:p.buyer_address
+ });
+ const normalized=normalizeAddress(parsed.street,parsed.postal_code,parsed.city);
+ p.buyer_street=normalized.street;
+ p.buyer_postal_code=normalized.postal_code;
+ p.buyer_city=normalized.city;
+ p.buyer_address=displayAddress({...normalized,address:p.buyer_address});
+ if(p.buyer_kind==='person'&&(p.buyer_krs||p.buyer_regon))
+  throw Error('KRS i REGON można podać tylko dla spółki / osoby prawnej.');
  p.buyer_krs=optionalRegistryNumber(p.buyer_krs,'krs');
  p.buyer_regon=optionalRegistryNumber(p.buyer_regon,'regon');
  p.client_id=String(p.client_id||'').trim();

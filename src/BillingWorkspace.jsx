@@ -1,12 +1,12 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2,Pencil,History} from 'lucide-react';
-import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals,optionalRegistryNumber,clientToInvoiceBuyer} from './invoiceDraft.mjs';
+import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals,optionalRegistryNumber,clientToInvoiceBuyer,addressParts,normalizeAddress,displayAddress} from './invoiceDraft.mjs';
 import './team.css';
 
 const money=(v,curr='PLN')=>new Intl.NumberFormat('pl-PL',{style:'currency',currency:curr}).format(Number(v||0));
 const localToday=()=>new Date().toLocaleDateString('sv-SE');
-const defaultSeller={legal_name:'',address:'',nip:'',bank_account:'',krs:'',regon:''};
-const emptyBuyer=()=>({client_id:'',buyer_name:'',buyer_address:'',buyer_nip:'',buyer_krs:'',buyer_regon:''});
+const defaultSeller={legal_name:'',address:'',street:'',postal_code:'',city:'',seller_kind:'person',nip:'',bank_account:'',krs:'',regon:''};
+const emptyBuyer=()=>({client_id:'',buyer_kind:'person',buyer_name:'',buyer_address:'',buyer_street:'',buyer_postal_code:'',buyer_city:'',buyer_nip:'',buyer_krs:'',buyer_regon:''});
 const initialDraft=()=>({
  ...emptyBuyer(),
  issue_date:localToday(),sale_date:localToday(),due_on:localToday(),
@@ -33,11 +33,11 @@ function DraftPaper({row}){
     <div><small>Termin zapłaty</small><b>{row.due_on}</b></div>
    </div>
    <div className="invoice-paper-parties">
-    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{seller.address}</p>
+    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{displayAddress({...seller,...addressParts(seller)})}</p>
       <p>NIP: {seller.nip}</p>
       {seller.krs&&<p>KRS: {seller.krs}</p>}
       {seller.regon&&<p>REGON: {seller.regon}</p>}</div>
-    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{data.buyer_address}</p>
+    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{displayAddress(addressParts(data,'buyer_'))||data.buyer_address}</p>
       <p>{data.buyer_nip?'NIP: '+data.buyer_nip:'Brak podanego NIP'}</p>
       {data.buyer_krs&&<p>KRS: {data.buyer_krs}</p>}
       {data.buyer_regon&&<p>REGON: {data.buyer_regon}</p>}</div>
@@ -91,18 +91,18 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const [list,s,clientsResult]=await Promise.all([
     db.from('billing_invoices')
-      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_address,buyer_nip,buyer_krs,buyer_regon')
+      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_kind,buyer_address,buyer_street,buyer_postal_code,buyer_city,buyer_nip,buyer_krs,buyer_regon')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
-      .select('legal_name,address,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
+      .select('legal_name,address,street,postal_code,city,seller_kind,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
     db.from('clients')
-      .select('id,kind,display_name,tax_id,address,krs,regon')
+      .select('id,kind,display_name,tax_id,address,street,postal_code,city,krs,regon')
       .eq('organization_id',orgId).order('display_name').limit(1000)
    ]);
    if(list.error)throw list.error;
    if(s.error)throw s.error;
    if(clientsResult.error)throw clientsResult.error;
-   setRows(list.data||[]);setSeller({...defaultSeller,...(s.data||{})});setSellerSaved(Boolean(s.data));
+   setRows(list.data||[]);setSeller({...defaultSeller,...(s.data||{}),...addressParts(s.data||{})});setSellerSaved(Boolean(s.data));
    setClientRecords(clientsResult.data||[]);
   }catch(e){setError('Odczyt rejestru finansowego: '+e.message)}
   finally{setLoading(false);}
@@ -124,6 +124,15 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   setNextItemId(v=>v+1);
  }
 
+ function changeDraftKind(kind){
+   setDraft(old=>({...old,buyer_kind:kind,buyer_krs:kind==='company'?old.buyer_krs:'',buyer_regon:kind==='company'?old.buyer_regon:''}));
+ }
+ function changeManualKind(kind){
+   setManualBuyer(old=>({...old,buyer_kind:kind,buyer_krs:kind==='company'?old.buyer_krs:'',buyer_regon:kind==='company'?old.buyer_regon:''}));
+ }
+ function changeSellerKind(kind){
+   setSeller(old=>({...old,seller_kind:kind,krs:kind==='company'?old.krs:'',regon:kind==='company'?old.regon:''}));
+ }
  function applyClientToDraft(id){
    const client=clientRecords.find(c=>c.id===id);
    if(!client){setDraft(old=>({...old,client_id:''}));return;}
@@ -143,8 +152,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   });
   setManualBuyer({
     client_id:row.client_id||'',
+    buyer_kind:row.buyer_kind||((row.buyer_krs||row.buyer_regon)?'company':'person'),
     buyer_name:row.customer_name||'',
     buyer_address:row.buyer_address||'',
+    ...Object.fromEntries(Object.entries(addressParts(row,'buyer_')).map(([k,v])=>['buyer_'+k,v])),
     buyer_nip:row.buyer_nip||'',
     buyer_krs:row.buyer_krs||'',
     buyer_regon:row.buyer_regon||''
@@ -174,6 +185,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    buyer_nip:String(d.buyer_nip||''),
    buyer_krs:String(d.buyer_krs||''),
    buyer_regon:String(d.buyer_regon||''),
+   buyer_kind:String(d.buyer_kind||row.buyer_kind||((d.buyer_krs||d.buyer_regon)?'company':'person')),
+   buyer_street:addressParts(d,'buyer_').street,
+   buyer_postal_code:addressParts(d,'buyer_').postal_code,
+   buyer_city:addressParts(d,'buyer_').city,
    client_id:String(d.client_id||row.client_id||''),
    issue_date:String(d.issue_date||row.issue_date),
    sale_date:String(d.sale_date||row.issue_date),
@@ -206,7 +221,8 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const before=entry.previous_data||{},after=entry.current_data||{};
   const fields={
    invoice_number:'Numer w rejestrze',customer_name:'Kontrahent',
-   client_id:'Wybrany klient',buyer_address:'Adres nabywcy',
+   client_id:'Wybrany klient',buyer_kind:'Typ nabywcy',buyer_address:'Adres nabywcy',
+   buyer_street:'Ulica nabywcy',buyer_postal_code:'Kod pocztowy nabywcy',buyer_city:'Miejscowość nabywcy',
    buyer_nip:'NIP nabywcy',buyer_krs:'KRS nabywcy',buyer_regon:'REGON nabywcy',
    issue_date:'Data',due_on:'Termin płatności',currency:'Waluta',
    net_amount:'Kwota netto',vat_rate:'Stawka VAT',vat_amount:'Kwota VAT',
@@ -224,11 +240,13 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   e.preventDefault();if(!admin)return;
   setBusy(true);setError('');setMessage('');
   try{
-   const normalized={...seller,legal_name:seller.legal_name.trim(),address:seller.address.trim(),
+   const address=normalizeAddress(seller.street,seller.postal_code,seller.city,{required:true});
+   const normalized={...seller,legal_name:seller.legal_name.trim(),
+    ...address,address:displayAddress(address),seller_kind:seller.seller_kind,
     nip:validateNip(seller.nip),
-    krs:optionalRegistryNumber(seller.krs,'krs')||null,
-    regon:optionalRegistryNumber(seller.regon,'regon')||null,
-    bank_account:seller.bank_account.trim()};
+    krs:seller.seller_kind==='company'?(optionalRegistryNumber(seller.krs,'krs')||null):null,
+    regon:seller.seller_kind==='company'?(optionalRegistryNumber(seller.regon,'regon')||null):null,
+    bank_account:String(seller.bank_account||'').trim()};
    if(normalized.legal_name.length<2||normalized.address.length<5)throw Error('Uzupełnij nazwę i adres sprzedawcy');
    const {error:e}=await db.from('billing_seller_profiles').upsert({
      organization_id:orgId,...normalized,updated_by:userId,updated_at:new Date().toISOString()
@@ -268,11 +286,12 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const calculated=manualTaxTotals(manualData.net,manualData.vat);
    const name=String(manualBuyer.buyer_name||'').trim();
-   const address=String(manualBuyer.buyer_address||'').trim();
-   const nip=validateNip(manualBuyer.buyer_nip,{optional:true});
-   const krs=optionalRegistryNumber(manualBuyer.buyer_krs,'krs');
-   const regon=optionalRegistryNumber(manualBuyer.buyer_regon,'regon');
+   const structured=normalizeAddress(manualBuyer.buyer_street,manualBuyer.buyer_postal_code,manualBuyer.buyer_city);
+   const address=displayAddress(structured);
    if(address.length>500)throw Error('Adres kontrahenta może mieć maksymalnie 500 znaków.');
+   const nip=validateNip(manualBuyer.buyer_nip,{optional:true});
+   const krs=manualBuyer.buyer_kind==='company'?optionalRegistryNumber(manualBuyer.buyer_krs,'krs'):'';
+   const regon=manualBuyer.buyer_kind==='company'?optionalRegistryNumber(manualBuyer.buyer_regon,'regon'):'';
    const gross=calculated.grossCents/100;
    const paid=Number(fd.get('amount_paid')||0);
    if(!Number.isFinite(paid)||paid<0||paid>gross||Math.round(paid*100)/100!==paid)
@@ -280,8 +299,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    const fields={
     invoice_number:String(fd.get('invoice_number')||'').trim(),
     customer_name:name,
-    client_id:manualBuyer.client_id||null,
-    buyer_address:address||null,buyer_nip:nip||null,buyer_krs:krs||null,buyer_regon:regon||null,
+    client_id:manualBuyer.client_id||null,buyer_kind:manualBuyer.buyer_kind,
+    buyer_address:address||null,
+    buyer_street:structured.street||null,buyer_postal_code:structured.postal_code||null,buyer_city:structured.city||null,
+    buyer_nip:nip||null,buyer_krs:krs||null,buyer_regon:regon||null,
     issue_date:fd.get('issue_date'),due_on:fd.get('due_on')||null,
     currency:manualData.currency,net_amount:calculated.netCents/100,vat_rate:calculated.vatRate,gross_amount:gross,amount_paid:paid,
     notes:String(fd.get('notes')||'').trim()
@@ -383,11 +404,36 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="lx-cardhead"><h2>Dane sprzedawcy (kancelarii)</h2><button className="lx-btn" type="button" onClick={()=>setShowSeller(false)}>Zamknij</button></div>
    <div className="lx-modalbody"><form className="lx-form" onSubmit={saveSeller}>
     <label className="lx-label">Pełna nazwa prawna<input value={seller.legal_name} minLength={2} maxLength={200} required onChange={e=>setSeller(o=>({...o,legal_name:e.target.value}))}/></label>
-    <label className="lx-label">Adres siedziby / działalności<textarea required rows={3} minLength={5} maxLength={500} value={seller.address} onChange={e=>setSeller(o=>({...o,address:e.target.value}))}/></label>
+    <label className="lx-label">Typ sprzedawcy
+      <select value={seller.seller_kind||'person'} onChange={e=>changeSellerKind(e.target.value)}>
+        <option value="person">Osoba fizyczna</option>
+        <option value="company">Spółka / osoba prawna</option>
+      </select>
+    </label>
+    <label className="lx-label">Ulica i numer
+      <input required minLength={2} maxLength={250} value={seller.street||''}
+        onChange={e=>setSeller(o=>({...o,street:e.target.value}))} placeholder="ul. Przykładowa 12/3"/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kod pocztowy
+        <input required pattern="[0-9]{2}-[0-9]{3}" maxLength={6} value={seller.postal_code||''}
+          onChange={e=>setSeller(o=>({...o,postal_code:e.target.value}))} placeholder="00-000"/>
+      </label>
+      <label className="lx-label">Miejscowość
+        <input required minLength={2} maxLength={120} value={seller.city||''}
+          onChange={e=>setSeller(o=>({...o,city:e.target.value}))} placeholder="Wrocław"/>
+      </label>
+    </div>
     <label className="lx-label">NIP (10 cyfr)<input value={seller.nip} required maxLength={15} onChange={e=>setSeller(o=>({...o,nip:e.target.value}))}/></label>
     <div className="invoice-form-grid">
-      <label className="lx-label">KRS sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/></label>
-      <label className="lx-label">REGON sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/></label>
+      <label className="lx-label">KRS sprzedawcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr"
+          disabled={seller.seller_kind!=='company'} onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/>
+      </label>
+      <label className="lx-label">REGON sprzedawcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
+          disabled={seller.seller_kind!=='company'} onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/>
+      </label>
     </div>
     <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account||''} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
     <p className="lx-muted">Dane zostaną zapisane tylko w kancelarii i będą kopiowane do kolejnych projektów.</p>
@@ -409,11 +455,36 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
     </div>
+    <label className="lx-label">Typ nabywcy
+      <select value={draft.buyer_kind||'person'} onChange={e=>changeDraftKind(e.target.value)}>
+        <option value="person">Osoba fizyczna</option>
+        <option value="company">Spółka / osoba prawna</option>
+      </select>
+    </label>
     <div className="invoice-form-grid">
-      <label className="lx-label">KRS nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>changeDraft('buyer_krs',e.target.value)}/></label>
-      <label className="lx-label">REGON nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>changeDraft('buyer_regon',e.target.value)}/></label>
+      <label className="lx-label">KRS nabywcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr"
+          disabled={draft.buyer_kind!=='company'} onChange={e=>changeDraft('buyer_krs',e.target.value)}/>
+      </label>
+      <label className="lx-label">REGON nabywcy (spółka / osoba prawna)
+        <input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr"
+          disabled={draft.buyer_kind!=='company'} onChange={e=>changeDraft('buyer_regon',e.target.value)}/>
+      </label>
     </div>
-    <label className="lx-label">Adres nabywcy<textarea required rows={2} maxLength={500} minLength={5} value={draft.buyer_address} onChange={e=>changeDraft('buyer_address',e.target.value)}/></label>
+    <label className="lx-label">Ulica i numer nabywcy
+      <input required minLength={2} maxLength={250} value={draft.buyer_street||''}
+        onChange={e=>changeDraft('buyer_street',e.target.value)} placeholder="ul. Przykładowa 12/3"/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kod pocztowy
+        <input required pattern="[0-9]{2}-[0-9]{3}" maxLength={6} value={draft.buyer_postal_code||''}
+          onChange={e=>changeDraft('buyer_postal_code',e.target.value)} placeholder="00-000"/>
+      </label>
+      <label className="lx-label">Miejscowość
+        <input required minLength={2} maxLength={120} value={draft.buyer_city||''}
+          onChange={e=>changeDraft('buyer_city',e.target.value)} placeholder="Wrocław"/>
+      </label>
+    </div>
     <div className="invoice-form-grid thirds">
       <label className="lx-label">Data projektu<input type="date" required value={draft.issue_date} onChange={e=>changeDraft('issue_date',e.target.value)}/></label>
       <label className="lx-label">Data wykonania usługi<input type="date" required value={draft.sale_date} onChange={e=>changeDraft('sale_date',e.target.value)}/></label>
@@ -461,20 +532,38 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <input name="customer_name" required minLength={2} maxLength={200} value={manualBuyer.buyer_name}
         onChange={e=>setManualBuyer(old=>({...old,buyer_name:e.target.value}))}/>
     </label>
-    <label className="lx-label">Adres nabywcy (opcjonalnie)
-      <textarea rows={2} maxLength={500} value={manualBuyer.buyer_address}
-        onChange={e=>setManualBuyer(old=>({...old,buyer_address:e.target.value}))}/>
+    <label className="lx-label">Typ kontrahenta
+      <select value={manualBuyer.buyer_kind||'person'} onChange={e=>changeManualKind(e.target.value)}>
+        <option value="person">Osoba fizyczna</option>
+        <option value="company">Spółka / osoba prawna</option>
+      </select>
     </label>
+    <label className="lx-label">Ulica i numer nabywcy
+      <input maxLength={250} value={manualBuyer.buyer_street||''}
+        onChange={e=>setManualBuyer(old=>({...old,buyer_street:e.target.value}))} placeholder="ul. Przykładowa 12/3"/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kod pocztowy
+        <input pattern="[0-9]{2}-[0-9]{3}" maxLength={6} value={manualBuyer.buyer_postal_code||''}
+          onChange={e=>setManualBuyer(old=>({...old,buyer_postal_code:e.target.value}))} placeholder="00-000"/>
+      </label>
+      <label className="lx-label">Miejscowość
+        <input maxLength={120} value={manualBuyer.buyer_city||''}
+          onChange={e=>setManualBuyer(old=>({...old,buyer_city:e.target.value}))} placeholder="Wrocław"/>
+      </label>
+    </div>
     <div className="invoice-form-grid">
       <label className="lx-label">NIP nabywcy (opcjonalnie)
         <input value={manualBuyer.buyer_nip} maxLength={15} onChange={e=>setManualBuyer(old=>({...old,buyer_nip:e.target.value}))}/>
       </label>
-      <label className="lx-label">KRS nabywcy (opcjonalnie)
+      <label className="lx-label">KRS nabywcy (spółka / osoba prawna)
         <input inputMode="numeric" value={manualBuyer.buyer_krs} maxLength={13} placeholder="10 cyfr"
+          disabled={manualBuyer.buyer_kind!=='company'}
           onChange={e=>setManualBuyer(old=>({...old,buyer_krs:e.target.value}))}/>
       </label>
-      <label className="lx-label">REGON nabywcy (opcjonalnie)
+      <label className="lx-label">REGON nabywcy (spółka / osoba prawna)
         <input inputMode="numeric" value={manualBuyer.buyer_regon} maxLength={18} placeholder="9 lub 14 cyfr"
+          disabled={manualBuyer.buyer_kind!=='company'}
           onChange={e=>setManualBuyer(old=>({...old,buyer_regon:e.target.value}))}/>
       </label>
     </div>
