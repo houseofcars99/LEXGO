@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2,Pencil,History} from 'lucide-react';
-import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES} from './invoiceDraft.mjs';
+import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals} from './invoiceDraft.mjs';
 import './team.css';
 
 const money=(v,curr='PLN')=>new Intl.NumberFormat('pl-PL',{style:'currency',currency:curr}).format(Number(v||0));
@@ -69,6 +69,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
  const [rows,setRows]=useState([]),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
  const [showForm,setShowForm]=useState(false),[showDraft,setShowDraft]=useState(false),[showSeller,setShowSeller]=useState(false);
  const [editingManual,setEditingManual]=useState(null),[editingDraft,setEditingDraft]=useState(null);
+ const [manualData,setManualData]=useState({net:'',vat:'23',currency:'PLN'});
  const [historyRow,setHistoryRow]=useState(null),[historyEntries,setHistoryEntries]=useState([]),[historyLoading,setHistoryLoading]=useState(false);
  const [seller,setSeller]=useState(defaultSeller),[sellerSaved,setSellerSaved]=useState(false);
  const [draft,setDraft]=useState(initialDraft);
@@ -81,7 +82,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const [list,s]=await Promise.all([
     db.from('billing_invoices')
-      .select('id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at')
+      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
       .select('legal_name,address,nip,bank_account').eq('organization_id',orgId).maybeSingle()
@@ -100,6 +101,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
  },{total:0,paid:0}),[actuals]);
  const currencies=[...new Set(actuals.map(r=>r.currency))];
  const totalsDraft=useMemo(()=>{try{return draftTotals(draft.items);}catch{return null;}},[draft.items]);
+ const manualTotals=useMemo(()=>{try{return manualTaxTotals(manualData.net,manualData.vat);}catch{return null;}},[manualData.net,manualData.vat]);
  const changeDraft=(key,value)=>setDraft(old=>({...old,[key]:value}));
  const changeItem=(id,key,value)=>setDraft(old=>({...old,items:old.items.map(i=>i.id===id?{...i,[key]:value}:i)}));
  function addLine(){
@@ -110,7 +112,18 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
 
  function openManualEdit(row){
   setError('');setMessage('');
+  setManualData({
+    net:row.net_amount==null?'':String(row.net_amount),
+    vat:row.vat_rate||'23',
+    currency:row.currency||'PLN'
+  });
   setEditingManual(row);setShowForm(true);
+ }
+ function openNewManual(){
+  setError('');setMessage('');
+  setManualData({net:'',vat:'23',currency:'PLN'});
+  setEditingManual(null);
+  setShowForm(true);
  }
  function openDraftEdit(row){
   setError('');setMessage('');
@@ -158,6 +171,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const fields={
    invoice_number:'Numer w rejestrze',customer_name:'Kontrahent',
    issue_date:'Data',due_on:'Termin płatności',currency:'Waluta',
+   net_amount:'Kwota netto',vat_rate:'Stawka VAT',vat_amount:'Kwota VAT',
    gross_amount:'Kwota brutto',amount_paid:'Wpłacono',notes:'Uwagi'
   };
   const labels=Object.entries(fields)
@@ -210,14 +224,16 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   setBusy(true);setError('');setMessage('');
   const fd=new FormData(e.currentTarget);
   try{
-   const gross=Number(fd.get('gross_amount'));
+   const calculated=manualTaxTotals(manualData.net,manualData.vat);
+   const gross=calculated.grossCents/100;
    const paid=Number(fd.get('amount_paid')||0);
-   if(!Number.isFinite(gross)||gross<=0||!Number.isFinite(paid)||paid<0||paid>gross)throw Error('Sprawdź kwotę brutto oraz wysokość wpłaty.');
+   if(!Number.isFinite(paid)||paid<0||paid>gross||Math.round(paid*100)/100!==paid)
+    throw Error('Wpłata musi być nieujemną kwotą brutto w pełnych groszach, nie większą od kwoty rozliczenia.');
    const fields={
     invoice_number:String(fd.get('invoice_number')||'').trim(),
     customer_name:String(fd.get('customer_name')||'').trim(),
     issue_date:fd.get('issue_date'),due_on:fd.get('due_on')||null,
-    currency:fd.get('currency'),gross_amount:gross,amount_paid:paid,
+    currency:manualData.currency,net_amount:calculated.netCents/100,vat_rate:calculated.vatRate,gross_amount:gross,amount_paid:paid,
     notes:String(fd.get('notes')||'').trim()
    };
    if(!fields.invoice_number||fields.invoice_number.length>80||fields.customer_name.length<2||fields.customer_name.length>200)
@@ -266,7 +282,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="team-actions">
     <button className="lx-btn" onClick={refresh} disabled={loading||busy}><RefreshCcw size={15}/> Odśwież</button>
     <button className="lx-btn" onClick={()=>setShowSeller(true)}><Settings2 size={15}/> Dane sprzedawcy</button>
-    <button className="lx-btn" onClick={()=>{setEditingManual(null);setShowForm(true);}}><Plus size={15}/> Wpisz istniejącą</button>
+    <button className="lx-btn" onClick={openNewManual}><Plus size={15}/> Wpisz rozliczenie</button>
     <button className="lx-btn primary" onClick={openNewDraft}><FilePlus2 size={15}/> Nowy projekt faktury</button>
    </div>
   </div>
@@ -290,7 +306,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
      return <tr key={r.id}>
       <td><b>{r.invoice_number}</b></td><td>{r.customer_name}</td>
       <td>{r.issue_date}<small className="team-billing-sub">Do {r.due_on||'—'}</small></td>
-      <td>{money(r.gross_amount,r.currency)}</td>
+      <td><b>{money(r.gross_amount,r.currency)}</b>
+       {!isDraft&&r.net_amount!=null&&
+        <small className="team-billing-sub">Netto {money(r.net_amount,r.currency)} · VAT {r.vat_rate==='zw'?'zw.':r.vat_rate+'%'}</small>}
+      </td>
       <td>{isDraft?'—':money(r.amount_paid,r.currency)}</td>
       <td><span className={'lx-badge '+(done?'green':'')}>{isDraft?'Projekt · nie wystawiono':done?'Opłacono':pending>0&&Number(r.amount_paid)>0?'Częściowa wpłata':'Nieopłacono'}</span></td>
       <td><div className="invoice-record-actions">
@@ -359,18 +378,53 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    </form></div>
   </section></div>}
   {showForm&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><section className="lx-modal">
-   <div className="lx-cardhead"><h2>{editingManual?"Edytuj wpis "+editingManual.invoice_number:"Dodaj istniejącą fakturę do rejestru"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
+   <div className="lx-cardhead"><h2>{editingManual?"Edytuj rozliczenie "+editingManual.invoice_number:"Wpisz rozliczenie"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
    <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
     <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80} defaultValue={editingManual?.invoice_number||""}/></label>
     <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
     <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
     <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
-    <label className="lx-label">Waluta<select name="currency" defaultValue={editingManual?.currency||"PLN"}><option>PLN</option><option>EUR</option><option>USD</option></select></label>
-    <label className="lx-label">Kwota brutto<input name="gross_amount" type="number" min="0.01" step="0.01" required defaultValue={editingManual?.gross_amount??""}/></label>
-    <label className="lx-label">Dotychczas wpłacono<input name="amount_paid" type="number" min="0" step="0.01" defaultValue={editingManual?.amount_paid??"0"}/></label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kwota netto
+       <input name="net_amount" type="text" inputMode="decimal" placeholder="Np. 1000,00"
+         required value={manualData.net}
+         onChange={e=>setManualData(old=>({...old,net:e.target.value}))}/>
+      </label>
+      <label className="lx-label">Stawka VAT
+       <select name="vat_rate" value={manualData.vat}
+         onChange={e=>setManualData(old=>({...old,vat:e.target.value}))}>
+         {VAT_RATES.map(rate=><option key={rate} value={rate}>{rate==='zw'?'Zwolnione z VAT':rate+'%'}</option>)}
+       </select>
+      </label>
+    </div>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Waluta
+        <select name="currency" value={manualData.currency}
+          onChange={e=>setManualData(old=>({...old,currency:e.target.value}))}>
+          <option>PLN</option><option>EUR</option><option>USD</option>
+        </select>
+      </label>
+      <label className="lx-label">Dotychczas wpłacono (kwota brutto)
+        <input name="amount_paid" type="number" min="0" step="0.01" defaultValue={editingManual?.amount_paid??"0"}/>
+      </label>
+    </div>
+    <div className="invoice-preview-total" aria-live="polite">
+      <span>Automatyczne przeliczenie rozliczenia</span>
+      {manualTotals?<>
+        <small>Netto: {money(manualTotals.netCents/100,manualData.currency)}</small>
+        <small>VAT {manualData.vat==='zw'?'(zw.)':'('+manualData.vat+'%)'}: {money(manualTotals.vatCents/100,manualData.currency)}</small>
+        <span>Kwota brutto</span>
+        <strong>{money(manualTotals.grossCents/100,manualData.currency)}</strong>
+      </>:<strong className="invoice-preview-placeholder">Wpisz poprawną kwotę netto</strong>}
+    </div>
+    {editingManual&&editingManual.net_amount==null&&
+      <p className="lx-muted">Ten historyczny wpis ma tylko kwotę brutto {money(editingManual.gross_amount,editingManual.currency)}.
+        Wpisz właściwą kwotę netto i wybierz rzeczywistą stawkę VAT — nie zakładamy jej automatycznie.</p>}
+    {['0','zw'].includes(manualData.vat)&&
+      <p className="lx-muted">Zweryfikuj podstawę prawną zastosowania stawki 0% albo zwolnienia z VAT przed zapisaniem rozliczenia.</p>}
     <label className="lx-label">Uwagi<input name="notes" maxLength={1500} defaultValue={editingManual?.notes||""}/></label>
-    <p className="lx-muted">{editingManual?"Poprawiasz wyłącznie rejestr LEXGO. Nie zmieniasz oryginalnej faktury ani danych w KSeF. Zmiany zostaną zapisane w historii.":"Ewidencjonujemy fakturę już wystawioną poza LEXGO. Sam wpis nie wystawia faktury."}</p>
-    <button className="lx-btn primary" disabled={busy}><Wallet size={16}/> {editingManual?"Zapisz zmiany w rejestrze":"Zapisz w rejestrze"}</button>
+    <p className="lx-muted">{editingManual?"Poprawiasz wyłącznie dane rozliczenia w LEXGO. Nie zmieniasz faktury wystawionej poza aplikacją ani danych w KSeF. Zmiany zostaną zapisane w historii.":"Rozliczenie jest wpisem ewidencyjnym. Nie wystawia faktury VAT ani nie wysyła jej do KSeF."}</p>
+    <button className="lx-btn primary" disabled={busy||!manualTotals}><Wallet size={16}/> {editingManual?"Zapisz zmiany rozliczenia":"Zapisz rozliczenie"}</button>
    </form></div>
   </section></div>}
   {historyRow&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setHistoryRow(null)}}>
