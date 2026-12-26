@@ -8,7 +8,7 @@ const dateOnly = value => new Date(value+'T12:00:00');
 const today = () => iso(new Date());
 const daysUntil = date => Math.round((dateOnly(date)-dateOnly(today()))/86400000);
 const reminderOffsets = [14,7,3,1,0];
-export default function CalendarWorkspace({db,orgId,cases,onError,userId,admin=false,onNewDeadline,onOpenDocument}) {
+export default function CalendarWorkspace({db,orgId,cases,onError,userId,admin=false,onNewDeadline,onOpenDocument,onConfirmDeadline}) {
  const [month,setMonth]=useState(()=>new Date(new Date().getFullYear(),new Date().getMonth(),1));
  const [items,setItems]=useState([]);
  const [loading,setLoading]=useState(false);
@@ -131,6 +131,7 @@ export default function CalendarWorkspace({db,orgId,cases,onError,userId,admin=f
          <button type="button" disabled={busy} onClick={()=>editEvent(x)}><Pencil size={14}/> Edytuj</button>
          <button type="button" disabled={busy} onClick={()=>deleteEvent(x)}><Trash2 size={14}/> Usuń</button>
        </span>}
+    {x.kind==='deadline'&&x.review_status!=='confirmed'&&<button type="button" className="calendar-open-file" onClick={()=>onConfirmDeadline?.(x.id)}><CalendarDays size={14}/> Zatwierdź po weryfikacji</button>}
     {x.kind==='document'&&<button type="button" className="calendar-open-file" onClick={()=>onOpenDocument?.(x.case_id,x.source_document_id)}><FileText size={14}/> Otwórz dokumenty sprawy</button>}
    </div>):<p>Brak wydarzeń w wybranym dniu.</p>}</div>
   {form&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setForm(null);}}>
@@ -143,7 +144,7 @@ export default function CalendarWorkspace({db,orgId,cases,onError,userId,admin=f
       <label className="lx-label">Data<input type="date" required value={form.due_on}
         onChange={e=>setForm(o=>({...o,due_on:e.target.value}))}/></label>
       <label className="lx-label">Widoczność
-        <select value={form.event_type} onChange={e=>setForm(o=>({...o,event_type:e.target.value}))}>
+        <select value={form.event_type} disabled={Boolean(editing)} onChange={e=>setForm(o=>({...o,event_type:e.target.value}))}>
          <option value="personal">Mój termin — widoczny tylko dla mnie</option>
          <option value="team">Termin zespołu — widoczny w kancelarii</option>
         </select></label>
