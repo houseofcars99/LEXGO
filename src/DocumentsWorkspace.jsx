@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FilePlus2, FileText, FileDown, FolderClosed, AlertTriangle, ShieldCheck, LoaderCircle, RefreshCcw, CalendarClock, Pencil, } from 'lucide-react';
+import { FilePlus2, FileText, FileDown, FolderClosed, AlertTriangle, ShieldCheck, LoaderCircle, RefreshCcw, CalendarClock, Pencil } from 'lucide-react';
 import './documents.css';
 import { uploadResumableFile } from './uploadResumable.js';
 
