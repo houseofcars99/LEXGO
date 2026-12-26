@@ -223,7 +223,54 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
       <section className="doc-pane">
         <div className="doc-heading"><h2>Dodaj dokument</h2><FilePlus2 size={21}/></div>
         <form className="doc-form" onSubmit={upload}>
-          <input name="file" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required disabled={!ready||busy}/>
+          <label className="doc-file-select">Plik do dodania
+            <input name="file" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required disabled={!ready||busy}/>
+          </label>
+          <div className="doc-response-fields">
+            <label className="doc-action-toggle">
+              <input type="checkbox" checked={reaction.enabled} disabled={busy}
+                onChange={e=>{setReaction(old=>({...old,enabled:e.target.checked}));setSuggestion(null);}}/>
+              Dokument wymaga reakcji / odpowiedzi — dodaj termin do kalendarza
+            </label>
+            {reaction.enabled&&<>
+              <label>Wymagana czynność
+                <input required minLength={3} maxLength={180} value={reaction.title}
+                  onChange={e=>setReaction(old=>({...old,title:e.target.value}))}
+                  placeholder="Np. złożyć odpowiedź na pozew"/>
+              </label>
+              <div className="doc-date-grid">
+                <label>Data doręczenia / otrzymania (jeśli znana)
+                  <input type="date" value={reaction.received_on}
+                    onChange={e=>{setReaction(old=>({...old,received_on:e.target.value}));setSuggestion(null);}}/>
+                </label>
+                <label>Termin wymaganej reakcji
+                  <input type="date" required value={reaction.due_on}
+                    onChange={e=>setReaction(old=>({...old,due_on:e.target.value}))}/>
+                </label>
+              </div>
+              <label>Źródło terminu / uwagi
+                <textarea rows={2} maxLength={1500} value={reaction.note}
+                  onChange={e=>setReaction(old=>({...old,note:e.target.value}))}
+                  placeholder="Np. zarządzenie przewodniczącego z dnia…"/>
+              </label>
+              <div className="doc-advisor">
+                <b><Sparkles size={16}/> Podpowiedź terminu na podstawie pouczenia</b>
+                <p>Wklej istotny fragment pouczenia z PDF/DOCX. Ta wersja nie wykonuje OCR i nie odczytuje automatycznie treści skanów; tekst nie jest wysyłany do zewnętrznego AI.</p>
+                <textarea rows={4} maxLength={12000} value={noticeText}
+                  onChange={e=>{setNoticeText(e.target.value);setSuggestion(null);}}
+                  placeholder="Przykład: Wzywa się do złożenia odpowiedzi na pozew w terminie 14 dni od doręczenia…"/>
+                <button type="button" className="lx-btn" disabled={busy||noticeText.trim().length<16}
+                  onClick={suggestDate}><CalendarClock size={15}/> Przeanalizuj pouczenie i zaproponuj datę</button>
+                {suggestion&&<div className="doc-suggestion" role="status">
+                  {suggestion.suggestedDate&&<strong>Proponowana data: {suggestion.suggestedDate}</strong>}
+                  <p>{suggestion.reason}</p>
+                  {suggestion.evidence&&<blockquote>{suggestion.evidence}</blockquote>}
+                  <small>{suggestion.warning}</small>
+                </div>}
+              </div>
+              <p className="doc-note">Data zostanie wpisana do kalendarza jako niezweryfikowana. Ostateczny termin ustala i potwierdza prawnik.</p>
+            </>}
+          </div>
           <button className="lx-btn primary" disabled={!ready||busy}>{busy?<LoaderCircle size={16}/>:<FilePlus2 size={16}/>} {busy?'Przesyłanie '+(uploadProgress??0)+'%…':'Dodaj do sprawy'}</button>
         </form>
         {busy&&uploadProgress!==null&&<progress aria-label="Postęp przesyłania" max="100" value={uploadProgress} style={{width:'100%',marginTop:10}} />}
@@ -234,13 +281,47 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
           <button className="lx-btn" onClick={()=>reload().catch(e=>setError(e.message))} disabled={!ready||loading||busy}><RefreshCcw size={15}/> Odśwież</button>
         </div>
         {loading&&<div className="doc-empty">Wczytywanie dokumentów…</div>}
-        {!loading&&documents.map(item=><div className="doc-row" key={item.id}>
+        {!loading&&documents.map(item=><div className={'doc-row'+(focusDocumentId===item.id?' doc-focused':'')} key={item.id}>
           <div className="doc-file-icon"><FileText size={19}/></div>
-          <div className="doc-info"><b>{item.file_name}</b><small>{readableSize(item.size_bytes)} · {new Date(item.created_at).toLocaleDateString('pl-PL')}{item.status==='pending'?' · przesyłanie nieukończone':''}</small></div>
-          {item.status==='ready'&&<button className="lx-btn" disabled={busy} onClick={()=>download(item)}><FileDown size={16}/> Pobierz</button>}
+          <div className="doc-info"><b>{item.file_name}</b>
+            <small>{readableSize(item.size_bytes)} · {new Date(item.created_at).toLocaleDateString('pl-PL')}{item.status==='pending'?' · przesyłanie nieukończone':''}</small>
+            {item.action_due_on&&<span className="doc-action-date"><CalendarClock size={13}/>
+              {item.action_title} · {new Date(item.action_due_on+'T12:00:00').toLocaleDateString('pl-PL')}
+              {item.action_review_status!=='confirmed'?' · do weryfikacji':''}
+            </span>}
+          </div>
+          <div className="doc-file-actions">
+            {item.status==='ready'&&(item.created_by===userId||admin)&&
+              <button className="lx-btn small" type="button" disabled={busy} onClick={()=>beginEditAction(item)}>
+                <Pencil size={14}/> {item.action_due_on?'Zmień termin':'Ustaw reakcję'}
+              </button>}
+            {item.status==='ready'&&<button className="lx-btn" disabled={busy} onClick={()=>download(item)}><FileDown size={16}/> Pobierz</button>}
+          </div>
         </div>)}
         {!loading&&!documents.length&&<div className="doc-empty">Brak dokumentów. Dodaj pierwszy fikcyjny plik testowy.</div>}
       </section>
     </>}
+    {editingAction&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setEditingAction(null)}}>
+      <section className="lx-modal" role="dialog" aria-modal="true" aria-label="Edytuj termin reakcji">
+        <div className="lx-cardhead"><h2>Termin reakcji: {editingAction.file_name}</h2>
+          <button type="button" className="lx-btn" onClick={()=>setEditingAction(null)}>Zamknij</button></div>
+        <div className="lx-modalbody"><form className="lx-form" onSubmit={saveAction}>
+          <label className="lx-label">Wymagana czynność
+            <input maxLength={180} value={editingAction.title}
+              onChange={e=>setEditingAction(old=>({...old,title:e.target.value}))}/></label>
+          <label className="lx-label">Data otrzymania / doręczenia
+            <input type="date" value={editingAction.received_on}
+              onChange={e=>setEditingAction(old=>({...old,received_on:e.target.value}))}/></label>
+          <label className="lx-label">Termin reakcji (wyczyść, żeby usunąć wydarzenie)
+            <input type="date" value={editingAction.due_on}
+              onChange={e=>setEditingAction(old=>({...old,due_on:e.target.value}))}/></label>
+          <label className="lx-label">Źródło i uwagi
+            <textarea maxLength={1500} rows={3} value={editingAction.note}
+              onChange={e=>setEditingAction(old=>({...old,note:e.target.value}))}/></label>
+          <p className="lx-muted">Zapis zsynchronizuje powiązany termin w kalendarzu kancelarii. Zmiana daty wymaga ponownej weryfikacji.</p>
+          <button className="lx-btn primary" disabled={busy}>{busy?'Zapisywanie…':'Zapisz termin reakcji'}</button>
+        </form></div>
+      </section>
+    </div>}
   </div>;
 }
