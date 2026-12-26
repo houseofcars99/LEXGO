@@ -55,11 +55,37 @@ export function validateNip(nip,{optional=false}={}){
  if(control===10||control!==Number(digits[9]))throw Error('Nieprawidłowa cyfra kontrolna NIP');
  return digits;
 }
+export function optionalRegistryNumber(value,type){
+ const digits=String(value??'').trim().replace(/[\s-]/g,'');
+ if(!digits)return '';
+ if(type==='krs'){
+  if(!/^[0-9]{10}$/.test(digits))throw Error('KRS musi zawierać 10 cyfr.');
+ }else if(type==='regon'){
+  if(!/^([0-9]{9}|[0-9]{14})$/.test(digits))throw Error('REGON musi zawierać 9 albo 14 cyfr.');
+ }else throw Error('Nieznany rodzaj identyfikatora.');
+ return digits;
+}
+export function clientToInvoiceBuyer(client){
+ if(!client)return {client_id:'',buyer_name:'',buyer_address:'',buyer_nip:'',buyer_krs:'',buyer_regon:''};
+ let nip='';
+ try{nip=validateNip(client.tax_id,{optional:true});}catch{nip='';}
+ return {
+  client_id:client.id||'',
+  buyer_name:client.display_name||'',
+  buyer_address:client.address||'',
+  buyer_nip:nip,
+  buyer_krs:optionalRegistryNumber(client.krs,'krs'),
+  buyer_regon:optionalRegistryNumber(client.regon,'regon')
+ };
+}
 export function prepareDraft(payload){
  const p={...payload,items:payload.items.map(i=>({...i}))};
  p.buyer_name=String(p.buyer_name||'').trim();
  p.buyer_address=String(p.buyer_address||'').trim();
  p.buyer_nip=validateNip(p.buyer_nip,{optional:true});
+ p.buyer_krs=optionalRegistryNumber(p.buyer_krs,'krs');
+ p.buyer_regon=optionalRegistryNumber(p.buyer_regon,'regon');
+ p.client_id=String(p.client_id||'').trim();
  if(p.buyer_name.length<2||p.buyer_name.length>200||p.buyer_address.length<5||p.buyer_address.length>500)
   throw Error('Uzupełnij nazwę i adres nabywcy');
  if(!p.issue_date||!p.sale_date||!p.due_on)throw Error('Uzupełnij daty projektu');
