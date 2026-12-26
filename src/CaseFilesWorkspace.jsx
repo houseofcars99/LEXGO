@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {FolderOpen,Search,Landmark,UserRound,Scale,FileText,CheckCircle2,Pencil,Save,X} from 'lucide-react';
 import CaseTaskArchive from './CaseTaskArchive.jsx';
 import DocumentsWorkspace from './DocumentsWorkspace.jsx';
@@ -18,6 +18,24 @@ const capType=type=>CASE_TYPES[type]||CASE_TYPES.other;
 
 export default function CaseFilesWorkspace({db,orgId,cases,admin,userId,memberName,onError,onSuccess,onReload}){
  const [selectedId,setSelectedId]=useState(null),[query,setQuery]=useState(''),[typeFilter,setTypeFilter]=useState('all'),[editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[form,setForm]=useState(null);
+ const [transition,setTransition]=useState(null);
+ const animationTimer=useRef(null);
+ useEffect(()=>()=>{if(animationTimer.current)clearTimeout(animationTimer.current);},[]);
+ const prefersReducedMotion=()=>typeof window!=='undefined'&&window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+ function openCase(id){
+   if(transition)return;
+   if(prefersReducedMotion()){setSelectedId(id);return;}
+   setTransition({id,direction:'open'});
+   animationTimer.current=setTimeout(()=>{setSelectedId(id);setTransition(null);animationTimer.current=null;},780);
+ }
+ function closeCase(){
+   if(transition)return;
+   setEditing(false);
+   if(prefersReducedMotion()){setSelectedId(null);return;}
+   setTransition({id:selectedId,direction:'close'});
+   animationTimer.current=setTimeout(()=>{setSelectedId(null);setTransition(null);animationTimer.current=null;},690);
+ }
+ useEffect(()=>{if(animationTimer.current)clearTimeout(animationTimer.current);animationTimer.current=null;setTransition(null);},[orgId]);
  useEffect(()=>{setSelectedId(null);setEditing(false);},[orgId]);
  const visible=useMemo(()=>cases.filter(c=>{
    const text=[c.client_name,c.case_number,c.title,c.court_name,capType(c.case_type).label].join(' ').toLowerCase();
@@ -44,13 +62,13 @@ export default function CaseFilesWorkspace({db,orgId,cases,admin,userId,memberNa
  }
  return <div className="cf-workspace">
   <header className="cf-header"><div><span className="lx-overline">ELEKTRONICZNE AKTA KANCELARII</span><h2>{selected?'Teczka sprawy':'Akta spraw'}</h2><p>{selected?'Okładka i archiwum zaakceptowanych zadań':'Wybierz teczkę, aby otworzyć jej okładkę i zawartość.'}</p></div>
-  {selected&&<button className="lx-btn" onClick={()=>{setSelectedId(null);setEditing(false)}}>← Wszystkie akta</button>}</header>
+  {selected&&<button className="lx-btn" disabled={!!transition} onClick={closeCase}>← Zamknij akta</button>}</header>
   {!selected&&<>
    <div className="cf-filters"><label className="cf-search"><Search size={17}/><input aria-label="Szukaj w aktach" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Klient, sygnatura, sąd lub przedmiot…"/></label>
     <select aria-label="Typ sprawy" value={typeFilter} onChange={e=>setTypeFilter(e.target.value)}><option value="all">Wszystkie rodzaje spraw</option>{Object.entries(CASE_TYPES).map(([key,v])=><option key={key} value={key}>{v.label}</option>)}</select></div>
    <div className="cf-key">{Object.entries(CASE_TYPES).map(([key,v])=><span key={key}><i style={{backgroundColor:v.color}}/>{v.label}</span>)}</div>
    <div className="cf-grid">
-    {visible.map(c=>{const type=capType(c.case_type);return <button type="button" className="cf-cover" key={c.id} onClick={()=>setSelectedId(c.id)} style={{'--case-color':type.color}}>
+    {visible.map(c=>{const type=capType(c.case_type);return <button type="button" className="cf-cover" key={c.id} onClick={()=>openCase(c.id)} disabled={!!transition} style={{'--case-color':type.color}}>
        <span className="cf-cover-top"><FolderOpen size={22}/><b>AKTA SPRAWY</b></span>
        <span className="cf-type">{type.label}</span>
        <span className="cf-cover-body">
@@ -84,5 +102,27 @@ export default function CaseFilesWorkspace({db,orgId,cases,admin,userId,memberNa
     <CaseTaskArchive db={db} orgId={orgId} cases={cases} fixedCaseId={selected.id} memberName={memberName} onError={onError}/>
     <div className="cf-documents"><DocumentsWorkspace key={selected.id} db={db} orgId={orgId} cases={[selected]} focusCaseId={selected.id} userId={userId} admin={admin}/></div>
   </>}
+
+  {transition&&(()=>{
+    const c=cases.find(x=>x.id===transition.id);
+    if(!c)return null;
+    const type=capType(c.case_type);
+    return <div className={'cf-opening-overlay cf-opening-'+transition.direction} role="status" aria-live="polite" aria-label={transition.direction==='open'?'Otwieranie akt':'Zamykanie akt'}>
+      <div className="cf-opening-scene" style={{'--case-color':type.color}}>
+        <div className="cf-opening-folder">
+          <div className="cf-opening-back"/>
+          <div className="cf-opening-pages"><i/><i/><i/></div>
+          <div className="cf-opening-front">
+            <div className="cf-opening-mark"><FolderOpen size={23}/><b>AKTA SPRAWY</b></div>
+            <div className="cf-opening-title">{c.client_name||'Klient nieustalony'}</div>
+            <div className="cf-opening-sygn">{c.case_number||'Bez sygnatury'}</div>
+            <div className="cf-opening-subject">{c.title}</div>
+            <div className="cf-opening-stripe">{type.label}</div>
+          </div>
+        </div>
+        <span className="cf-opening-caption">{transition.direction==='open'?'Otwieranie akt sprawy…':'Zamykanie akt sprawy…'}</span>
+      </div>
+    </div>;
+  })()}
  </div>;
 }
