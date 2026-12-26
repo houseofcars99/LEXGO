@@ -125,12 +125,12 @@ export default function ClientsWorkspace({db, orgId, records, cases, canManage, 
             <label>Miejscowość<input name="city" maxLength={120}
               defaultValue={addressParts(editing).city} placeholder="Wrocław"/></label>
           </div>
-          <div className="crm-fields">
-            <label>KRS (tylko spółka / osoba prawna)<input name="krs" inputMode="numeric" maxLength={13}
-              defaultValue={editing.krs||''} placeholder="10 cyfr" disabled={editing.kind!=='company'}/></label>
-            <label>REGON (tylko spółka / osoba prawna)<input name="regon" inputMode="numeric" maxLength={18}
-              defaultValue={editing.regon||''} placeholder="9 lub 14 cyfr" disabled={editing.kind!=='company'}/></label>
-          </div>
+          {editing.kind==='company'&&<div className="crm-fields">
+            <label>KRS (opcjonalnie)<input name="krs" inputMode="numeric" maxLength={13}
+              defaultValue={editing.krs||''} placeholder="10 cyfr"/></label>
+            <label>REGON (opcjonalnie)<input name="regon" inputMode="numeric" maxLength={18}
+              defaultValue={editing.regon||''} placeholder="9 lub 14 cyfr"/></label>
+          </div>}
           <p>Wersja testowa. Nie zapisuj rzeczywistych danych klientów.</p>
           <button className="crm-primary" disabled={saving}>{saving?'Zapisywanie…':'Zapisz klienta'}</button>
         </form>
