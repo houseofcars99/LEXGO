@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FilePlus2, FileText, FileDown, FolderClosed, AlertTriangle, ShieldCheck, LoaderCircle, RefreshCcw, CalendarClock, Pencil, Sparkles } from 'lucide-react';
+import { FilePlus2, FileText, FileDown, FolderClosed, AlertTriangle, ShieldCheck, LoaderCircle, RefreshCcw, CalendarClock, Pencil, } from 'lucide-react';
 import './documents.css';
 import { uploadResumableFile } from './uploadResumable.js';
-import { analyzeDeadlineNotice } from './documentDeadlineAdvisor.mjs';
 
 const BUCKET = 'lexgo-case-documents';
 const STANDARD_UPLOAD_THRESHOLD = 6 * 1024 * 1024;
@@ -26,8 +25,6 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
   const [reaction,setReaction]=useState(emptyReaction);
-  const [noticeText,setNoticeText]=useState('');
-  const [suggestion,setSuggestion]=useState(null);
   const [editingAction,setEditingAction]=useState(null);
   const currentCase = useMemo(()=>cases.find(c=>c.id===caseId),[cases,caseId]);
 
@@ -136,7 +133,7 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
         .select('id').single();
       if(finished.error)throw finished.error;
       await reload();
-      formElement.reset();setReaction(emptyReaction());setNoticeText('');setSuggestion(null);
+      formElement.reset();setReaction(emptyReaction());
       setNotice(reaction.enabled
         ?'Plik zapisano. Termin reakcji dodano do kalendarza kancelarii jako wymagający weryfikacji.'
         :'Plik zapisano prywatnie w przypisanej sprawie.');
@@ -146,14 +143,6 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
     }finally{setBusy(false);setUploadProgress(null);}
   }
 
-  function suggestDate(){
-    const result=analyzeDeadlineNotice(noticeText,reaction.received_on);
-    setSuggestion(result);
-    if(result.suggestedDate){
-      setReaction(old=>({...old,enabled:true,due_on:result.suggestedDate,
-       title:old.title||result.actionTitle}));
-    }
-  }
   function beginEditAction(item){
     setError('');setNotice('');
     setEditingAction({
@@ -242,7 +231,7 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
           <div className="doc-response-fields">
             <label className="doc-action-toggle">
               <input type="checkbox" checked={reaction.enabled} disabled={busy}
-                onChange={e=>{setReaction(old=>({...old,enabled:e.target.checked}));setSuggestion(null);}}/>
+                onChange={e=>{setReaction(old=>({...old,enabled:e.target.checked}));}}/>
               Dokument wymaga reakcji / odpowiedzi — dodaj termin do kalendarza
             </label>
             {reaction.enabled&&<>
@@ -254,7 +243,7 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
               <div className="doc-date-grid">
                 <label>Data doręczenia / otrzymania (jeśli znana)
                   <input type="date" value={reaction.received_on}
-                    onChange={e=>{setReaction(old=>({...old,received_on:e.target.value}));setSuggestion(null);}}/>
+                    onChange={e=>{setReaction(old=>({...old,received_on:e.target.value}));}}/>
                 </label>
                 <label>Termin wymaganej reakcji
                   <input type="date" required value={reaction.due_on}
@@ -266,21 +255,6 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
                   onChange={e=>setReaction(old=>({...old,note:e.target.value}))}
                   placeholder="Np. zarządzenie przewodniczącego z dnia…"/>
               </label>
-              <div className="doc-advisor">
-                <b><Sparkles size={16}/> Podpowiedź terminu na podstawie pouczenia</b>
-                <p>Wklej istotny fragment pouczenia z PDF/DOCX. Ta wersja nie wykonuje OCR i nie odczytuje automatycznie treści skanów; tekst nie jest wysyłany do zewnętrznego AI.</p>
-                <textarea rows={4} maxLength={12000} value={noticeText}
-                  onChange={e=>{setNoticeText(e.target.value);setSuggestion(null);}}
-                  placeholder="Przykład: Wzywa się do złożenia odpowiedzi na pozew w terminie 14 dni od doręczenia…"/>
-                <button type="button" className="lx-btn" disabled={busy||noticeText.trim().length<16}
-                  onClick={suggestDate}><CalendarClock size={15}/> Przeanalizuj pouczenie i zaproponuj datę</button>
-                {suggestion&&<div className="doc-suggestion" role="status">
-                  {suggestion.suggestedDate&&<strong>Proponowana data: {suggestion.suggestedDate}</strong>}
-                  <p>{suggestion.reason}</p>
-                  {suggestion.evidence&&<blockquote>{suggestion.evidence}</blockquote>}
-                  <small>{suggestion.warning}</small>
-                </div>}
-              </div>
               <p className="doc-note">Data zostanie wpisana do kalendarza jako niezweryfikowana. Ostateczny termin ustala i potwierdza prawnik.</p>
             </>}
           </div>
