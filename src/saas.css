@@ -16,3 +16,7 @@
 .lx-invite-buttons{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:12px}
 .lx-invite-buttons .lx-btn{min-height:44px}
 @media(max-width:600px){.lx-invite-buttons{flex-direction:column}.lx-invite-buttons .lx-btn{width:100%}}
+
+/* Case category in registry */
+.lx-case-kind{display:inline-flex;gap:8px;align-items:center;font-size:12px;white-space:nowrap;color:#52637d}
+.lx-case-kind i{width:10px;height:10px;border-radius:4px;display:inline-block}
