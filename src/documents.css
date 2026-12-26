@@ -1,1 +1,28 @@
 .doc-workspace{max-width:1100px;display:grid;gap:17px}.doc-warning{background:#fff6e8;border:1px solid #f3dfb6;border-radius:11px;padding:14px 16px;font-size:12px;color:#825b24;line-height:1.5;display:flex;gap:9px}.doc-warning svg{flex:none}.doc-pane{background:#fff;border:1px solid #e3e9f0;border-radius:13px;padding:23px}.doc-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}.doc-heading>svg{color:#426dbd;flex:none}.doc-heading h2{margin:0 0 4px;font-size:17px;letter-spacing:-.025em}.doc-heading p{font-size:12px;color:#7b899a;margin:0}.doc-case-select{font-weight:700;color:#5b6c82;font-size:12px;display:block}.doc-case-select select{display:block;width:100%;background:#fff;color:#1b3353;padding:12px;border:1px solid #d9e3ed;border-radius:9px;margin-top:8px;max-width:650px}.doc-current{margin-top:15px;border:1px solid #dfe9fb;background:#f5f8ff;display:flex;align-items:center;gap:11px;border-radius:9px;padding:11px 13px;color:#315cac}.doc-current b{display:block;color:#223b61;font-size:12px}.doc-current small{display:block;color:#8595aa;margin-top:3px;font-size:11px}.doc-form{display:flex;align-items:center;gap:11px;flex-wrap:wrap}.doc-form input{border:1px solid #dee6ef;border-radius:9px;padding:10px;background:#fff;color:#52637b;flex:1;min-width:230px;font-size:12px}.doc-note{font-size:11px;color:#8998a9;margin:11px 0 0}.doc-row{border-top:1px solid #edf1f5;display:flex;align-items:center;gap:12px;padding:14px 0}.doc-file-icon{width:40px;height:40px;border-radius:10px;background:#eaf0ff;color:#406bce;display:grid;place-items:center;flex:none}.doc-info{min-width:0;flex:1}.doc-info b{display:block;font-size:13px;overflow-wrap:anywhere}.doc-info small{display:block;color:#8391a4;font-size:11px;margin-top:4px}.doc-empty{text-align:center;padding:28px;color:#8493a5;font-size:13px}@media(max-width:600px){.doc-pane{padding:17px}.doc-form{align-items:stretch;flex-direction:column}.doc-form input{width:100%}.doc-row{flex-wrap:wrap}.doc-row .lx-btn{margin-left:auto}}
+
+/* Document reaction / service date capture and safe text-based deadline advice. */
+.doc-form{display:grid;align-items:stretch;gap:14px}
+.doc-file-select,.doc-response-fields>label,.doc-date-grid label{display:grid;gap:7px;font-size:12px;color:#415573;font-weight:650}
+.doc-file-select input{width:100%;margin-top:0;max-width:680px}
+.doc-response-fields{display:grid;gap:13px;border:1px solid #dfe7f1;border-radius:10px;padding:14px;background:#fbfcff}
+.doc-action-toggle{display:flex!important;gap:8px;align-items:center;font-size:12px;font-weight:700}
+.doc-action-toggle input{width:18px!important;flex:none!important;min-width:0!important;accent-color:#3462bd}
+.doc-response-fields input:not([type="checkbox"]),.doc-response-fields textarea{
+ display:block;width:100%;padding:10px;border:1px solid #d9e3ed;border-radius:8px;
+ font:inherit;font-size:12px;color:#243f5e;background:white
+}
+.doc-date-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.doc-advisor{background:#f1f5ff;border:1px solid #d8e6ff;border-radius:10px;padding:14px;display:grid;gap:10px}
+.doc-advisor>b{display:flex;align-items:center;gap:7px;color:#315d9f;font-size:13px}
+.doc-advisor p{font-size:11px;color:#596e8c;line-height:1.55;margin:0}
+.doc-advisor .lx-btn{width:max-content;max-width:100%}
+.doc-suggestion{background:white;border:1px solid #cedbef;border-radius:10px;padding:12px}
+.doc-suggestion strong{display:block;color:#1c5e95;font-size:13px}
+.doc-suggestion p{margin:8px 0}
+.doc-suggestion blockquote{margin:9px 0;padding-left:9px;border-left:3px solid #93acd5;color:#516685;font-size:11px}
+.doc-suggestion small{display:block;color:#9a5721;line-height:1.55;font-size:11px}
+.doc-action-date{display:flex;align-items:center;gap:5px;margin-top:8px;color:#3462a2;font-size:11px;flex-wrap:wrap}
+.doc-file-actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.doc-focused{background:#f3f7ff;outline:1px solid #b0c9f3}
+.doc-workspace .lx-modal textarea{width:100%;margin-top:7px;padding:9px;border:1px solid #d9e3ed;border-radius:9px;font:inherit}
+@media(max-width:680px){.doc-date-grid{grid-template-columns:1fr}.doc-file-actions{width:100%}.doc-form input[type="file"]{min-width:0}}
