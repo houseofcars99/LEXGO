@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2} from 'lucide-react';
+import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2,Pencil,History} from 'lucide-react';
 import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES} from './invoiceDraft.mjs';
 import './team.css';
 
@@ -68,6 +68,8 @@ function DraftPaper({row}){
 export default function BillingWorkspace({db,orgId,admin,userId}){
  const [rows,setRows]=useState([]),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
  const [showForm,setShowForm]=useState(false),[showDraft,setShowDraft]=useState(false),[showSeller,setShowSeller]=useState(false);
+ const [editingManual,setEditingManual]=useState(null),[editingDraft,setEditingDraft]=useState(null);
+ const [historyRow,setHistoryRow]=useState(null),[historyEntries,setHistoryEntries]=useState([]),[historyLoading,setHistoryLoading]=useState(false);
  const [seller,setSeller]=useState(defaultSeller),[sellerSaved,setSellerSaved]=useState(false);
  const [draft,setDraft]=useState(initialDraft);
  const [nextItemId,setNextItemId]=useState(2);
@@ -79,7 +81,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const [list,s]=await Promise.all([
     db.from('billing_invoices')
-      .select('id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content')
+      .select('id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
       .select('legal_name,address,nip,bank_account').eq('organization_id',orgId).maybeSingle()
@@ -90,7 +92,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   }catch(e){setError('Odczyt rejestru finansowego: '+e.message)}
   finally{setLoading(false);}
  }
- useEffect(()=>{setError('');setMessage('');setShowDraft(false);setShowSeller(false);setPrintRow(null);refresh();},[orgId,admin]);
+ useEffect(()=>{setError('');setMessage('');setShowDraft(false);setShowSeller(false);setPrintRow(null);setShowForm(false);setEditingManual(null);setEditingDraft(null);setHistoryRow(null);refresh();},[orgId,admin]);
  const actuals=useMemo(()=>rows.filter(r=>r.source_type!=='draft'),[rows]);
  const drafts=useMemo(()=>rows.filter(r=>r.source_type==='draft'),[rows]);
  const totals=useMemo(()=>actuals.filter(r=>r.currency==='PLN').reduce((a,r)=>{
@@ -105,6 +107,67 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   setDraft(old=>({...old,items:[...old.items,{id:nextItemId,description:'Usługa prawna',quantity:'1',unit_net:'0.00',vat:'23',vat_basis:''}]}));
   setNextItemId(v=>v+1);
  }
+
+ function openManualEdit(row){
+  setError('');setMessage('');
+  setEditingManual(row);setShowForm(true);
+ }
+ function openDraftEdit(row){
+  setError('');setMessage('');
+  const d=row.draft_content||{};
+  if(!Array.isArray(d.items)||!d.items.length){setError('Nie można edytować projektu — brakuje pozycji.');return;}
+  const items=d.items.map((it,index)=>({
+   id:index+1,description:String(it.description||''),
+   quantity:String(it.quantity||'1'),
+   unit_net:String(it.unit_net||'0.00'),vat:String(it.vat||'23'),
+   vat_basis:String(it.vat_basis||'')
+  }));
+  setDraft({
+   buyer_name:String(d.buyer_name||row.customer_name),
+   buyer_address:String(d.buyer_address||''),
+   buyer_nip:String(d.buyer_nip||''),
+   issue_date:String(d.issue_date||row.issue_date),
+   sale_date:String(d.sale_date||row.issue_date),
+   due_on:String(d.due_on||row.due_on||row.issue_date),
+   payment_method:String(d.payment_method||'przelew'),
+   notes:String(d.notes||''),
+   items
+  });
+  setNextItemId(items.length+1);
+  setEditingDraft(row);
+  setShowDraft(true);
+ }
+ function openNewDraft(){
+  setError('');setMessage('');
+  if(!sellerSaved){setError('Przed utworzeniem projektu uzupełnij i zapisz dane sprzedawcy.');setShowSeller(true);return;}
+  setEditingDraft(null);setDraft(initialDraft());setNextItemId(2);setShowDraft(true);
+ }
+ async function showHistory(row){
+  if(!admin||!orgId)return;
+  setHistoryLoading(true);setError('');setHistoryRow(row);setHistoryEntries([]);
+  const {data,error:e}=await db.from('billing_invoice_change_log')
+    .select('id,changed_at,previous_data,current_data,changed_by')
+    .eq('organization_id',orgId).eq('invoice_id',row.id)
+    .order('changed_at',{ascending:false}).limit(50);
+  if(e){setError('Nie można odczytać historii zmian: '+e.message);setHistoryRow(null);}
+  else setHistoryEntries(data||[]);
+  setHistoryLoading(false);
+ }
+ function historyDiff(entry){
+  const before=entry.previous_data||{},after=entry.current_data||{};
+  const fields={
+   invoice_number:'Numer w rejestrze',customer_name:'Kontrahent',
+   issue_date:'Data',due_on:'Termin płatności',currency:'Waluta',
+   gross_amount:'Kwota brutto',amount_paid:'Wpłacono',notes:'Uwagi'
+  };
+  const labels=Object.entries(fields)
+   .filter(([k])=>JSON.stringify(before[k])!==JSON.stringify(after[k]))
+   .map(([k,label])=>label);
+  if(JSON.stringify(before.draft_content)!==JSON.stringify(after.draft_content))
+   labels.push('Treść projektu: nabywca, usługi, VAT lub sprzedawca');
+  return labels;
+ }
+
  async function saveSeller(e){
   e.preventDefault();if(!admin)return;
   setBusy(true);setError('');setMessage('');
@@ -125,17 +188,19 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    if(!sellerSaved)throw Error('Najpierw zapisz dane sprzedawcy.');
    const payload=prepareDraft(draft);
-   const {data,error:e}=await db.rpc('create_billing_invoice_draft',{p_organization_id:orgId,p_payload:payload});
+   const {data,error:e}=editingDraft
+    ? await db.rpc('update_billing_invoice_draft',{p_organization_id:orgId,p_invoice_id:editingDraft.id,p_expected_updated_at:editingDraft.updated_at,p_payload:payload})
+    : await db.rpc('create_billing_invoice_draft',{p_organization_id:orgId,p_payload:payload});
    if(e)throw e;
-   const newId=Array.isArray(data)?data[0]?.draft_id:null;
+   const newId=editingDraft?data:(Array.isArray(data)?data[0]?.draft_id:null);
    if(!newId)throw Error('Nie udało się potwierdzić zapisu projektu w bazie.');
    const {data:record,error:readError}=await db.from('billing_invoices').select(
-    'id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content'
+    'id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at'
    ).eq('organization_id',orgId).eq('id',newId).single();
    if(readError)throw readError;
-   setShowDraft(false);setDraft(initialDraft());setNextItemId(2);
+   setShowDraft(false);setDraft(initialDraft());setNextItemId(2);setEditingDraft(null);
    setPrintRow(record);
-   setMessage('Utworzono projekt '+record.invoice_number+'. Nie został wystawiony ani wysłany do KSeF.');
+   setMessage((editingDraft?'Zapisano zmiany projektu ':'Utworzono projekt ')+record.invoice_number+'. Dokument nie został wystawiony ani wysłany do KSeF.');
    await refresh();
   }catch(e){setError('Nie zapisano projektu: '+e.message)}
   finally{setBusy(false);}
@@ -148,15 +213,34 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    const gross=Number(fd.get('gross_amount'));
    const paid=Number(fd.get('amount_paid')||0);
    if(!Number.isFinite(gross)||gross<=0||!Number.isFinite(paid)||paid<0||paid>gross)throw Error('Sprawdź kwotę brutto oraz wysokość wpłaty.');
-   const {error:e}=await db.from('billing_invoices').insert({
-    organization_id:orgId,invoice_number:String(fd.get('invoice_number')||'').trim(),
+   const fields={
+    invoice_number:String(fd.get('invoice_number')||'').trim(),
     customer_name:String(fd.get('customer_name')||'').trim(),
     issue_date:fd.get('issue_date'),due_on:fd.get('due_on')||null,
     currency:fd.get('currency'),gross_amount:gross,amount_paid:paid,
-    notes:String(fd.get('notes')||'').trim(),created_by:userId,source_type:'manual'
-   });
-   if(e)throw e;
-   setShowForm(false);setMessage('Dodano istniejącą fakturę do prywatnego rejestru rozliczeń.');await refresh();
+    notes:String(fd.get('notes')||'').trim()
+   };
+   if(!fields.invoice_number||fields.invoice_number.length>80||fields.customer_name.length<2||fields.customer_name.length>200)
+    throw Error('Sprawdź numer dokumentu i nazwę kontrahenta.');
+   if(!['PLN','EUR','USD'].includes(fields.currency))throw Error('Niepoprawna waluta.');
+   if(fields.notes.length>1500)throw Error('Uwagi mogą mieć maksymalnie 1500 znaków.');
+   if(editingManual){
+    const {data:updated,error:e}=await db.from('billing_invoices')
+     .update(fields)
+     .eq('id',editingManual.id).eq('organization_id',orgId)
+     .eq('source_type','manual').eq('updated_at',editingManual.updated_at)
+     .select('id').maybeSingle();
+    if(e)throw e;
+    if(!updated)throw Error('Wpis został zmieniony w innej sesji. Odśwież rejestr i spróbuj ponownie.');
+    setMessage('Zapisano zmiany w ewidencji '+fields.invoice_number+'. Nie zmienia to faktury wystawionej poza LEXGO.');
+   }else{
+    const {error:e}=await db.from('billing_invoices').insert({
+      organization_id:orgId,...fields,created_by:userId,source_type:'manual'
+    });
+    if(e)throw e;
+    setMessage('Dodano istniejącą fakturę do prywatnego rejestru rozliczeń.');
+   }
+   setShowForm(false);setEditingManual(null);await refresh();
   }catch(e){setError(e.message)}
   finally{setBusy(false);}
  }
@@ -166,8 +250,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    if(row.source_type==='draft')throw Error('Projekt nie jest należnością — nie rozliczaj go jako wystawionej faktury.');
    const value=Number(paidEdits[row.id]);
    if(!Number.isFinite(value)||value<0||value>Number(row.gross_amount))throw Error('Wpłata musi mieścić się między 0 a kwotą brutto.');
-   const {error:e}=await db.from('billing_invoices').update({amount_paid:value,updated_at:new Date().toISOString()}).eq('id',row.id).eq('organization_id',orgId).eq('source_type','manual');
+   const {data:updated,error:e}=await db.from('billing_invoices').update({amount_paid:value})
+     .eq('id',row.id).eq('organization_id',orgId).eq('source_type','manual')
+     .eq('updated_at',row.updated_at).select('id').maybeSingle();
    if(e)throw e;
+   if(!updated)throw Error('Wpis został zmieniony w innej sesji — odśwież rejestr i spróbuj ponownie.');
    setMessage('Zaktualizowano odnotowaną wpłatę.');setPaidEdits(old=>({...old,[row.id]:undefined}));await refresh();
   }catch(e){setError(e.message)}
   finally{setBusy(false);}
@@ -179,13 +266,13 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="team-actions">
     <button className="lx-btn" onClick={refresh} disabled={loading||busy}><RefreshCcw size={15}/> Odśwież</button>
     <button className="lx-btn" onClick={()=>setShowSeller(true)}><Settings2 size={15}/> Dane sprzedawcy</button>
-    <button className="lx-btn" onClick={()=>setShowForm(true)}><Plus size={15}/> Wpisz istniejącą</button>
-    <button className="lx-btn primary" onClick={()=>{if(!sellerSaved){setError('Przed utworzeniem projektu uzupełnij i zapisz dane sprzedawcy.');setShowSeller(true);}else{setError('');setShowDraft(true);}}}><FilePlus2 size={15}/> Nowy projekt faktury</button>
+    <button className="lx-btn" onClick={()=>{setEditingManual(null);setShowForm(true);}}><Plus size={15}/> Wpisz istniejącą</button>
+    <button className="lx-btn primary" onClick={openNewDraft}><FilePlus2 size={15}/> Nowy projekt faktury</button>
    </div>
   </div>
   {error&&<div className="lx-error" role="alert">{error}</div>}
   {message&&<div className="lx-success" role="status">{message}</div>}
-  <div className="lx-alert invoice-caution">Projekty służą do przygotowania danych i podglądu PDF. <b>Nie są fakturami wystawionymi i nie trafiają do KSeF.</b> Do wystawiania faktur ustrukturyzowanych potrzebna jest integracja z KSeF.</div>
+  <div className="lx-alert invoice-caution">Możesz edytować projekty faktur i wpisy rejestru. <b>Zmiana wpisu w ewidencji nie zmienia faktury już wystawionej poza LEXGO.</b> Projekty nie są fakturami wystawionymi i nie trafiają do KSeF. Każda zmiana zostaje zapisana w historii.</div>
   <div className="team-summary">
    <div><small>Istniejące faktury w rejestrze</small><strong>{actuals.length}</strong></div>
    <div><small>Nieopłacone (PLN, bez projektów)</small><strong>{money(totals.total-totals.paid)}</strong></div>
@@ -206,12 +293,15 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <td>{money(r.gross_amount,r.currency)}</td>
       <td>{isDraft?'—':money(r.amount_paid,r.currency)}</td>
       <td><span className={'lx-badge '+(done?'green':'')}>{isDraft?'Projekt · nie wystawiono':done?'Opłacono':pending>0&&Number(r.amount_paid)>0?'Częściowa wpłata':'Nieopłacono'}</span></td>
-      <td>{isDraft?<button type="button" className="lx-btn small" onClick={()=>setPrintRow(r)}><Printer size={15}/> Podgląd / PDF</button>:
+      <td><div className="invoice-record-actions">
+       {isDraft?<button type="button" className="lx-btn small" onClick={()=>setPrintRow(r)}><Printer size={15}/> Podgląd / PDF</button>:
         <div className="team-payment-editor"><input type="number" step="0.01" min="0" max={r.gross_amount}
         aria-label={'Wpłacono do faktury '+r.invoice_number} value={dirty?paidEdits[r.id]:r.amount_paid}
         onChange={e=>setPaidEdits(old=>({...old,[r.id]:e.target.value}))}/>
-        <button className="lx-btn small" disabled={!dirty||busy} onClick={()=>savePaid(r)}>Zapisz</button></div>}
-      </td>
+        <button className="lx-btn small" disabled={!dirty||busy} onClick={()=>savePaid(r)}>Wpłata</button></div>}
+       <button className="lx-btn small" type="button" disabled={busy} onClick={()=>isDraft?openDraftEdit(r):openManualEdit(r)}><Pencil size={14}/> Edytuj</button>
+       <button className="lx-btn small" type="button" onClick={()=>showHistory(r)}><History size={14}/> Historia</button>
+      </div></td>
      </tr>})}</tbody>
    </table></div>
    {!rows.length&&<p className="lx-empty">Brak dokumentów. Utwórz pierwszy projekt lub zarejestruj istniejącą fakturę.</p>}
@@ -228,9 +318,9 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    </form></div>
   </section></div>}
   {showDraft&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowDraft(false)}}><section className="lx-modal invoice-editor-modal">
-   <div className="lx-cardhead"><h2>Nowy projekt faktury</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
-   <div className="lx-modalbody"><form className="lx-form" onSubmit={createDraft}>
-    <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. Numer PROJ/ROK/NNNNN zostanie nadany automatycznie.</p>
+   <div className="lx-cardhead"><h2>{editingDraft?"Edytuj projekt "+editingDraft.invoice_number:"Nowy projekt faktury"}</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
+   <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form className="lx-form" onSubmit={createDraft}>
+    <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. {editingDraft?"Numer projektu pozostanie bez zmian. Przy zapisie zostanie zastosowany aktualny profil sprzedawcy i utworzony wpis w historii zmian.":"Numer PROJ/ROK/NNNNN zostanie nadany automatycznie."}</p>
     <div className="invoice-form-grid">
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
@@ -265,24 +355,39 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     </div>
     <label className="lx-label">Uwagi (opcjonalne)<textarea rows={2} maxLength={1500} value={draft.notes} onChange={e=>changeDraft('notes',e.target.value)}/></label>
     <p className="lx-muted">Zapisany projekt nie zwiększy należności kancelarii i nie zostanie przesłany do KSeF. Weryfikuj VAT, strony i daty przed wystawieniem faktury w uprawnionym systemie.</p>
-    <button className="lx-btn primary" disabled={busy||!totalsDraft}><FilePlus2 size={16}/> {busy?'Zapisywanie…':'Zapisz projekt i pokaż PDF'}</button>
+    <button className="lx-btn primary" disabled={busy||!totalsDraft}><FilePlus2 size={16}/> {busy?"Zapisywanie…":editingDraft?"Zapisz zmiany i pokaż PDF":"Zapisz projekt i pokaż PDF"}</button>
    </form></div>
   </section></div>}
   {showForm&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><section className="lx-modal">
-   <div className="lx-cardhead"><h2>Dodaj istniejącą fakturę do rejestru</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
-   <div className="lx-modalbody"><form className="lx-form" onSubmit={create}>
-    <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80}/></label>
-    <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200}/></label>
-    <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={localToday()} required/></label>
-    <label className="lx-label">Termin zapłaty<input name="due_on" type="date"/></label>
-    <label className="lx-label">Waluta<select name="currency"><option>PLN</option><option>EUR</option><option>USD</option></select></label>
-    <label className="lx-label">Kwota brutto<input name="gross_amount" type="number" min="0.01" step="0.01" required/></label>
-    <label className="lx-label">Dotychczas wpłacono<input name="amount_paid" type="number" min="0" step="0.01" defaultValue="0"/></label>
-    <label className="lx-label">Uwagi<input name="notes" maxLength={1500}/></label>
-    <p className="lx-muted">Ewidencjonujemy fakturę już wystawioną poza LEXGO. Sam wpis nie wystawia faktury.</p>
-    <button className="lx-btn primary" disabled={busy}><Wallet size={16}/> Zapisz w rejestrze</button>
+   <div className="lx-cardhead"><h2>{editingManual?"Edytuj wpis "+editingManual.invoice_number:"Dodaj istniejącą fakturę do rejestru"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
+   <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
+    <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80} defaultValue={editingManual?.invoice_number||""}/></label>
+    <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
+    <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
+    <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
+    <label className="lx-label">Waluta<select name="currency" defaultValue={editingManual?.currency||"PLN"}><option>PLN</option><option>EUR</option><option>USD</option></select></label>
+    <label className="lx-label">Kwota brutto<input name="gross_amount" type="number" min="0.01" step="0.01" required defaultValue={editingManual?.gross_amount??""}/></label>
+    <label className="lx-label">Dotychczas wpłacono<input name="amount_paid" type="number" min="0" step="0.01" defaultValue={editingManual?.amount_paid??"0"}/></label>
+    <label className="lx-label">Uwagi<input name="notes" maxLength={1500} defaultValue={editingManual?.notes||""}/></label>
+    <p className="lx-muted">{editingManual?"Poprawiasz wyłącznie rejestr LEXGO. Nie zmieniasz oryginalnej faktury ani danych w KSeF. Zmiany zostaną zapisane w historii.":"Ewidencjonujemy fakturę już wystawioną poza LEXGO. Sam wpis nie wystawia faktury."}</p>
+    <button className="lx-btn primary" disabled={busy}><Wallet size={16}/> {editingManual?"Zapisz zmiany w rejestrze":"Zapisz w rejestrze"}</button>
    </form></div>
   </section></div>}
+  {historyRow&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setHistoryRow(null)}}>
+   <section className="lx-modal invoice-history-modal" role="dialog" aria-modal="true" aria-label="Historia zmian rozliczenia">
+    <div className="lx-cardhead"><h2>Historia zmian: {historyRow.invoice_number}</h2>
+      <button className="lx-btn" type="button" onClick={()=>setHistoryRow(null)}><X size={15}/> Zamknij</button></div>
+    <div className="lx-modalbody">
+     {historyLoading?<p>Wczytuję historię zmian…</p>:!historyEntries.length?<p className="lx-muted">Ten wpis nie ma jeszcze zarejestrowanych zmian. Historia obejmuje edycje wykonane od wdrożenia tej funkcji.</p>:
+     <div className="invoice-change-list">{historyEntries.map(change=><div className="invoice-change-item" key={change.id}>
+       <b>{new Date(change.changed_at).toLocaleString('pl-PL')}</b>
+       <small>Zmienił użytkownik: {change.changed_by||'Operacja systemowa'}</small>
+       <p>Zmodyfikowane pola: {historyDiff(change).join(', ')||'Odświeżono zapis'}</p>
+       <small>Brutto przed: {money(change.previous_data?.gross_amount,change.previous_data?.currency)} · po: {money(change.current_data?.gross_amount,change.current_data?.currency)}</small>
+      </div>)}</div>}
+    </div>
+   </section>
+  </div>}
   {printRow&&<div className="lx-backdrop invoice-print-overlay" onClick={e=>{if(e.target===e.currentTarget)setPrintRow(null)}}>
    <section className="invoice-preview-modal" role="dialog" aria-modal="true" aria-label="Podgląd projektu faktury">
     <header className="invoice-preview-toolbar">
