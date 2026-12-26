@@ -1,12 +1,12 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2,Pencil,History} from 'lucide-react';
-import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals,optionalRegistryNumber,clientToInvoiceBuyer} from './invoiceDraft.mjs';
+import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals,optionalRegistryNumber,clientToInvoiceBuyer,addressParts,normalizeAddress,displayAddress} from './invoiceDraft.mjs';
 import './team.css';
 
 const money=(v,curr='PLN')=>new Intl.NumberFormat('pl-PL',{style:'currency',currency:curr}).format(Number(v||0));
 const localToday=()=>new Date().toLocaleDateString('sv-SE');
-const defaultSeller={legal_name:'',address:'',nip:'',bank_account:'',krs:'',regon:''};
-const emptyBuyer=()=>({client_id:'',buyer_name:'',buyer_address:'',buyer_nip:'',buyer_krs:'',buyer_regon:''});
+const defaultSeller={legal_name:'',address:'',street:'',postal_code:'',city:'',seller_kind:'person',nip:'',bank_account:'',krs:'',regon:''};
+const emptyBuyer=()=>({client_id:'',buyer_kind:'person',buyer_name:'',buyer_address:'',buyer_street:'',buyer_postal_code:'',buyer_city:'',buyer_nip:'',buyer_krs:'',buyer_regon:''});
 const initialDraft=()=>({
  ...emptyBuyer(),
  issue_date:localToday(),sale_date:localToday(),due_on:localToday(),
@@ -33,11 +33,11 @@ function DraftPaper({row}){
     <div><small>Termin zapłaty</small><b>{row.due_on}</b></div>
    </div>
    <div className="invoice-paper-parties">
-    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{seller.address}</p>
+    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{displayAddress({...seller,...addressParts(seller)})}</p>
       <p>NIP: {seller.nip}</p>
       {seller.krs&&<p>KRS: {seller.krs}</p>}
       {seller.regon&&<p>REGON: {seller.regon}</p>}</div>
-    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{data.buyer_address}</p>
+    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{displayAddress(addressParts(data,'buyer_'))||data.buyer_address}</p>
       <p>{data.buyer_nip?'NIP: '+data.buyer_nip:'Brak podanego NIP'}</p>
       {data.buyer_krs&&<p>KRS: {data.buyer_krs}</p>}
       {data.buyer_regon&&<p>REGON: {data.buyer_regon}</p>}</div>
@@ -91,18 +91,18 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const [list,s,clientsResult]=await Promise.all([
     db.from('billing_invoices')
-      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_address,buyer_nip,buyer_krs,buyer_regon')
+      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_kind,buyer_address,buyer_street,buyer_postal_code,buyer_city,buyer_nip,buyer_krs,buyer_regon')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
-      .select('legal_name,address,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
+      .select('legal_name,address,street,postal_code,city,seller_kind,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
     db.from('clients')
-      .select('id,kind,display_name,tax_id,address,krs,regon')
+      .select('id,kind,display_name,tax_id,address,street,postal_code,city,krs,regon')
       .eq('organization_id',orgId).order('display_name').limit(1000)
    ]);
    if(list.error)throw list.error;
    if(s.error)throw s.error;
    if(clientsResult.error)throw clientsResult.error;
-   setRows(list.data||[]);setSeller({...defaultSeller,...(s.data||{})});setSellerSaved(Boolean(s.data));
+   setRows(list.data||[]);setSeller({...defaultSeller,...(s.data||{}),...addressParts(s.data||{})});setSellerSaved(Boolean(s.data));
    setClientRecords(clientsResult.data||[]);
   }catch(e){setError('Odczyt rejestru finansowego: '+e.message)}
   finally{setLoading(false);}
@@ -124,6 +124,15 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   setNextItemId(v=>v+1);
  }
 
+ function changeDraftKind(kind){
+   setDraft(old=>({...old,buyer_kind:kind,buyer_krs:kind==='company'?old.buyer_krs:'',buyer_regon:kind==='company'?old.buyer_regon:''}));
+ }
+ function changeManualKind(kind){
+   setManualBuyer(old=>({...old,buyer_kind:kind,buyer_krs:kind==='company'?old.buyer_krs:'',buyer_regon:kind==='company'?old.buyer_regon:''}));
+ }
+ function changeSellerKind(kind){
+   setSeller(old=>({...old,seller_kind:kind,krs:kind==='company'?old.krs:'',regon:kind==='company'?old.regon:''}));
+ }
  function applyClientToDraft(id){
    const client=clientRecords.find(c=>c.id===id);
    if(!client){setDraft(old=>({...old,client_id:''}));return;}
