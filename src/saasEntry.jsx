@@ -162,7 +162,7 @@ function App() {
       let clientRecords = [], crmReady = false, casesData = values[0];
       if (currentMember) {
         const crmResult = await db.from('clients')
-          .select('id,organization_id,kind,display_name,email,phone,tax_id,address,krs,regon')
+          .select('id,organization_id,kind,display_name,email,phone,tax_id,address,street,postal_code,city,krs,regon')
           .eq('organization_id',orgId).order('display_name');
         if (!crmResult.error) {
           crmReady = true;
