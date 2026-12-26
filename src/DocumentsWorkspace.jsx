@@ -183,6 +183,19 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
     }catch(error){setError(error.message||'Nie można zapisać reakcji.');}
     finally{setBusy(false);}
   }
+  async function confirmAction(item){
+    if(!admin||busy||!item.action_due_on)return;
+    setBusy(true);setError('');setNotice('');
+    try{
+      const response=await db.from('case_documents')
+        .update({action_review_status:'confirmed'})
+        .eq('organization_id',orgId).eq('id',item.id).eq('status','ready')
+        .select('id').single();
+      if(response.error)throw response.error;
+      await reload();setNotice('Administrator oznaczył termin reakcji jako zweryfikowany.');
+    }catch(error){setError(error.message||'Nie udało się potwierdzić terminu.');}
+    finally{setBusy(false);}
+  }
   async function download(item){
     setError('');setNotice('');
     if(busy||item.status!=='ready')return;
@@ -291,6 +304,10 @@ export default function DocumentsWorkspace({db,orgId,cases,userId,admin=false,fo
             </span>}
           </div>
           <div className="doc-file-actions">
+            {admin&&item.status==='ready'&&item.action_due_on&&item.action_review_status!=='confirmed'&&
+              <button className="lx-btn small" type="button" disabled={busy} onClick={()=>confirmAction(item)}>
+                <ShieldCheck size={14}/> Zweryfikuj termin
+              </button>}
             {item.status==='ready'&&(item.created_by===userId||admin)&&
               <button className="lx-btn small" type="button" disabled={busy} onClick={()=>beginEditAction(item)}>
                 <Pencil size={14}/> {item.action_due_on?'Zmień termin':'Ustaw reakcję'}
