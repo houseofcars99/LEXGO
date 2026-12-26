@@ -152,8 +152,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   });
   setManualBuyer({
     client_id:row.client_id||'',
+    buyer_kind:row.buyer_kind||((row.buyer_krs||row.buyer_regon)?'company':'person'),
     buyer_name:row.customer_name||'',
     buyer_address:row.buyer_address||'',
+    ...Object.fromEntries(Object.entries(addressParts(row,'buyer_')).map(([k,v])=>['buyer_'+k,v])),
     buyer_nip:row.buyer_nip||'',
     buyer_krs:row.buyer_krs||'',
     buyer_regon:row.buyer_regon||''
@@ -183,6 +185,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    buyer_nip:String(d.buyer_nip||''),
    buyer_krs:String(d.buyer_krs||''),
    buyer_regon:String(d.buyer_regon||''),
+   buyer_kind:String(d.buyer_kind||row.buyer_kind||((d.buyer_krs||d.buyer_regon)?'company':'person')),
+   buyer_street:addressParts(d,'buyer_').street,
+   buyer_postal_code:addressParts(d,'buyer_').postal_code,
+   buyer_city:addressParts(d,'buyer_').city,
    client_id:String(d.client_id||row.client_id||''),
    issue_date:String(d.issue_date||row.issue_date),
    sale_date:String(d.sale_date||row.issue_date),
@@ -215,7 +221,8 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const before=entry.previous_data||{},after=entry.current_data||{};
   const fields={
    invoice_number:'Numer w rejestrze',customer_name:'Kontrahent',
-   client_id:'Wybrany klient',buyer_address:'Adres nabywcy',
+   client_id:'Wybrany klient',buyer_kind:'Typ nabywcy',buyer_address:'Adres nabywcy',
+   buyer_street:'Ulica nabywcy',buyer_postal_code:'Kod pocztowy nabywcy',buyer_city:'Miejscowość nabywcy',
    buyer_nip:'NIP nabywcy',buyer_krs:'KRS nabywcy',buyer_regon:'REGON nabywcy',
    issue_date:'Data',due_on:'Termin płatności',currency:'Waluta',
    net_amount:'Kwota netto',vat_rate:'Stawka VAT',vat_amount:'Kwota VAT',
@@ -233,11 +240,13 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   e.preventDefault();if(!admin)return;
   setBusy(true);setError('');setMessage('');
   try{
-   const normalized={...seller,legal_name:seller.legal_name.trim(),address:seller.address.trim(),
+   const address=normalizeAddress(seller.street,seller.postal_code,seller.city,{required:true});
+   const normalized={...seller,legal_name:seller.legal_name.trim(),
+    ...address,address:displayAddress(address),seller_kind:seller.seller_kind,
     nip:validateNip(seller.nip),
-    krs:optionalRegistryNumber(seller.krs,'krs')||null,
-    regon:optionalRegistryNumber(seller.regon,'regon')||null,
-    bank_account:seller.bank_account.trim()};
+    krs:seller.seller_kind==='company'?(optionalRegistryNumber(seller.krs,'krs')||null):null,
+    regon:seller.seller_kind==='company'?(optionalRegistryNumber(seller.regon,'regon')||null):null,
+    bank_account:String(seller.bank_account||'').trim()};
    if(normalized.legal_name.length<2||normalized.address.length<5)throw Error('Uzupełnij nazwę i adres sprzedawcy');
    const {error:e}=await db.from('billing_seller_profiles').upsert({
      organization_id:orgId,...normalized,updated_by:userId,updated_at:new Date().toISOString()
@@ -277,11 +286,12 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const calculated=manualTaxTotals(manualData.net,manualData.vat);
    const name=String(manualBuyer.buyer_name||'').trim();
-   const address=String(manualBuyer.buyer_address||'').trim();
-   const nip=validateNip(manualBuyer.buyer_nip,{optional:true});
-   const krs=optionalRegistryNumber(manualBuyer.buyer_krs,'krs');
-   const regon=optionalRegistryNumber(manualBuyer.buyer_regon,'regon');
+   const structured=normalizeAddress(manualBuyer.buyer_street,manualBuyer.buyer_postal_code,manualBuyer.buyer_city);
+   const address=displayAddress(structured);
    if(address.length>500)throw Error('Adres kontrahenta może mieć maksymalnie 500 znaków.');
+   const nip=validateNip(manualBuyer.buyer_nip,{optional:true});
+   const krs=manualBuyer.buyer_kind==='company'?optionalRegistryNumber(manualBuyer.buyer_krs,'krs'):'';
+   const regon=manualBuyer.buyer_kind==='company'?optionalRegistryNumber(manualBuyer.buyer_regon,'regon'):'';
    const gross=calculated.grossCents/100;
    const paid=Number(fd.get('amount_paid')||0);
    if(!Number.isFinite(paid)||paid<0||paid>gross||Math.round(paid*100)/100!==paid)
@@ -289,8 +299,10 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    const fields={
     invoice_number:String(fd.get('invoice_number')||'').trim(),
     customer_name:name,
-    client_id:manualBuyer.client_id||null,
-    buyer_address:address||null,buyer_nip:nip||null,buyer_krs:krs||null,buyer_regon:regon||null,
+    client_id:manualBuyer.client_id||null,buyer_kind:manualBuyer.buyer_kind,
+    buyer_address:address||null,
+    buyer_street:structured.street||null,buyer_postal_code:structured.postal_code||null,buyer_city:structured.city||null,
+    buyer_nip:nip||null,buyer_krs:krs||null,buyer_regon:regon||null,
     issue_date:fd.get('issue_date'),due_on:fd.get('due_on')||null,
     currency:manualData.currency,net_amount:calculated.netCents/100,vat_rate:calculated.vatRate,gross_amount:gross,amount_paid:paid,
     notes:String(fd.get('notes')||'').trim()
