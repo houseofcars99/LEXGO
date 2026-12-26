@@ -91,7 +91,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   try{
    const [list,s,clientsResult]=await Promise.all([
     db.from('billing_invoices')
-      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at')
+      .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_address,buyer_nip,buyer_krs,buyer_regon')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
       .select('legal_name,address,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
@@ -251,7 +251,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    const newId=editingDraft?data:(Array.isArray(data)?data[0]?.draft_id:null);
    if(!newId)throw Error('Nie udało się potwierdzić zapisu projektu w bazie.');
    const {data:record,error:readError}=await db.from('billing_invoices').select(
-    'id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at'
+    'id,invoice_number,customer_name,issue_date,due_on,currency,gross_amount,amount_paid,notes,source_type,draft_content,updated_at,client_id,buyer_address,buyer_nip,buyer_krs,buyer_regon'
    ).eq('organization_id',orgId).eq('id',newId).single();
    if(readError)throw readError;
    setShowDraft(false);setDraft(initialDraft());setNextItemId(2);setEditingDraft(null);
@@ -354,7 +354,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
      const pending=Number(r.gross_amount)-Number(r.amount_paid);
      const dirty=paidEdits[r.id]!==undefined;
      return <tr key={r.id}>
-      <td><b>{r.invoice_number}</b></td><td>{r.customer_name}</td>
+      <td><b>{r.invoice_number}</b></td>
+      <td>{r.customer_name}
+       {(r.buyer_krs||r.buyer_regon)&&<small className="team-billing-sub">
+        {r.buyer_krs?'KRS '+r.buyer_krs:''}{r.buyer_krs&&r.buyer_regon?' · ':''}{r.buyer_regon?'REGON '+r.buyer_regon:''}
+       </small>}</td>
       <td>{r.issue_date}<small className="team-billing-sub">Do {r.due_on||'—'}</small></td>
       <td><b>{money(r.gross_amount,r.currency)}</b>
        {!isDraft&&r.net_amount!=null&&
@@ -381,7 +385,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     <label className="lx-label">Pełna nazwa prawna<input value={seller.legal_name} minLength={2} maxLength={200} required onChange={e=>setSeller(o=>({...o,legal_name:e.target.value}))}/></label>
     <label className="lx-label">Adres siedziby / działalności<textarea required rows={3} minLength={5} maxLength={500} value={seller.address} onChange={e=>setSeller(o=>({...o,address:e.target.value}))}/></label>
     <label className="lx-label">NIP (10 cyfr)<input value={seller.nip} required maxLength={15} onChange={e=>setSeller(o=>({...o,nip:e.target.value}))}/></label>
-    <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">KRS sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>setSeller(o=>({...o,krs:e.target.value}))}/></label>
+      <label className="lx-label">REGON sprzedawcy (opcjonalnie)<input inputMode="numeric" value={seller.regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>setSeller(o=>({...o,regon:e.target.value}))}/></label>
+    </div>
+    <label className="lx-label">Numer rachunku (opcjonalny)<input value={seller.bank_account||''} maxLength={80} onChange={e=>setSeller(o=>({...o,bank_account:e.target.value}))}/></label>
     <p className="lx-muted">Dane zostaną zapisane tylko w kancelarii i będą kopiowane do kolejnych projektów.</p>
     <button className="lx-btn primary" disabled={busy}><Save size={16}/> Zapisz dane sprzedawcy</button>
    </form></div>
@@ -390,9 +398,20 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="lx-cardhead"><h2>{editingDraft?"Edytuj projekt "+editingDraft.invoice_number:"Nowy projekt faktury"}</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
    <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form className="lx-form" onSubmit={createDraft}>
     <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. {editingDraft?"Numer projektu pozostanie bez zmian. Przy zapisie zostanie zastosowany aktualny profil sprzedawcy i utworzony wpis w historii zmian.":"Numer PROJ/ROK/NNNNN zostanie nadany automatycznie."}</p>
+    <label className="lx-label">Wybierz nabywcę z zakładki „Klienci”
+      <select value={draft.client_id||''} onChange={e=>applyClientToDraft(e.target.value)}>
+        <option value="">Wpisz ręcznie / bez powiązania z kartoteką</option>
+        {clientRecords.map(c=><option key={c.id} value={c.id}>{c.display_name}{c.tax_id?' · '+c.tax_id:''}</option>)}
+      </select>
+    </label>
+    <p className="lx-muted">Wybór klienta uzupełni nazwę, zapisany adres, NIP, KRS i REGON. Wszystkie pola można następnie poprawić dla tego projektu.</p>
     <div className="invoice-form-grid">
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
+    </div>
+    <div className="invoice-form-grid">
+      <label className="lx-label">KRS nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_krs||''} maxLength={13} placeholder="10 cyfr" onChange={e=>changeDraft('buyer_krs',e.target.value)}/></label>
+      <label className="lx-label">REGON nabywcy (opcjonalnie)<input inputMode="numeric" value={draft.buyer_regon||''} maxLength={18} placeholder="9 lub 14 cyfr" onChange={e=>changeDraft('buyer_regon',e.target.value)}/></label>
     </div>
     <label className="lx-label">Adres nabywcy<textarea required rows={2} maxLength={500} minLength={5} value={draft.buyer_address} onChange={e=>changeDraft('buyer_address',e.target.value)}/></label>
     <div className="invoice-form-grid thirds">
@@ -431,7 +450,33 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="lx-cardhead"><h2>{editingManual?"Edytuj rozliczenie "+editingManual.invoice_number:"Wpisz rozliczenie"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
    <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
     <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80} defaultValue={editingManual?.invoice_number||""}/></label>
-    <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
+    <label className="lx-label">Wybierz kontrahenta z zakładki „Klienci”
+      <select value={manualBuyer.client_id||''} onChange={e=>applyClientToManual(e.target.value)}>
+        <option value="">Wpisz ręcznie / bez powiązania z kartoteką</option>
+        {clientRecords.map(c=><option key={c.id} value={c.id}>{c.display_name}{c.tax_id?' · '+c.tax_id:''}</option>)}
+      </select>
+    </label>
+    <label className="lx-label">Kontrahent
+      <input name="customer_name" required minLength={2} maxLength={200} value={manualBuyer.buyer_name}
+        onChange={e=>setManualBuyer(old=>({...old,buyer_name:e.target.value}))}/>
+    </label>
+    <label className="lx-label">Adres nabywcy (opcjonalnie)
+      <textarea rows={2} maxLength={500} value={manualBuyer.buyer_address}
+        onChange={e=>setManualBuyer(old=>({...old,buyer_address:e.target.value}))}/>
+    </label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">NIP nabywcy (opcjonalnie)
+        <input value={manualBuyer.buyer_nip} maxLength={15} onChange={e=>setManualBuyer(old=>({...old,buyer_nip:e.target.value}))}/>
+      </label>
+      <label className="lx-label">KRS nabywcy (opcjonalnie)
+        <input inputMode="numeric" value={manualBuyer.buyer_krs} maxLength={13} placeholder="10 cyfr"
+          onChange={e=>setManualBuyer(old=>({...old,buyer_krs:e.target.value}))}/>
+      </label>
+      <label className="lx-label">REGON nabywcy (opcjonalnie)
+        <input inputMode="numeric" value={manualBuyer.buyer_regon} maxLength={18} placeholder="9 lub 14 cyfr"
+          onChange={e=>setManualBuyer(old=>({...old,buyer_regon:e.target.value}))}/>
+      </label>
+    </div>
     <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
     <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
     <div className="invoice-form-grid">
