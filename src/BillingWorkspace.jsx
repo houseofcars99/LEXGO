@@ -384,9 +384,44 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
     <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
     <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
-    <label className="lx-label">Waluta<select name="currency" defaultValue={editingManual?.currency||"PLN"}><option>PLN</option><option>EUR</option><option>USD</option></select></label>
-    <label className="lx-label">Kwota brutto<input name="gross_amount" type="number" min="0.01" step="0.01" required defaultValue={editingManual?.gross_amount??""}/></label>
-    <label className="lx-label">Dotychczas wpłacono<input name="amount_paid" type="number" min="0" step="0.01" defaultValue={editingManual?.amount_paid??"0"}/></label>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Kwota netto
+       <input name="net_amount" type="text" inputMode="decimal" placeholder="Np. 1000,00"
+         required value={manualData.net}
+         onChange={e=>setManualData(old=>({...old,net:e.target.value}))}/>
+      </label>
+      <label className="lx-label">Stawka VAT
+       <select name="vat_rate" value={manualData.vat}
+         onChange={e=>setManualData(old=>({...old,vat:e.target.value}))}>
+         {VAT_RATES.map(rate=><option key={rate} value={rate}>{rate==='zw'?'Zwolnione z VAT':rate+'%'}</option>)}
+       </select>
+      </label>
+    </div>
+    <div className="invoice-form-grid">
+      <label className="lx-label">Waluta
+        <select name="currency" value={manualData.currency}
+          onChange={e=>setManualData(old=>({...old,currency:e.target.value}))}>
+          <option>PLN</option><option>EUR</option><option>USD</option>
+        </select>
+      </label>
+      <label className="lx-label">Dotychczas wpłacono (kwota brutto)
+        <input name="amount_paid" type="number" min="0" step="0.01" defaultValue={editingManual?.amount_paid??"0"}/>
+      </label>
+    </div>
+    <div className="invoice-preview-total" aria-live="polite">
+      <span>Automatyczne przeliczenie rozliczenia</span>
+      {manualTotals?<>
+        <small>Netto: {money(manualTotals.netCents/100,manualData.currency)}</small>
+        <small>VAT {manualData.vat==='zw'?'(zw.)':'('+manualData.vat+'%)'}: {money(manualTotals.vatCents/100,manualData.currency)}</small>
+        <span>Kwota brutto</span>
+        <strong>{money(manualTotals.grossCents/100,manualData.currency)}</strong>
+      </>:<strong className="invoice-preview-placeholder">Wpisz poprawną kwotę netto</strong>}
+    </div>
+    {editingManual&&editingManual.net_amount==null&&
+      <p className="lx-muted">Ten historyczny wpis ma tylko kwotę brutto {money(editingManual.gross_amount,editingManual.currency)}.
+        Wpisz właściwą kwotę netto i wybierz rzeczywistą stawkę VAT — nie zakładamy jej automatycznie.</p>}
+    {['0','zw'].includes(manualData.vat)&&
+      <p className="lx-muted">Zweryfikuj podstawę prawną zastosowania stawki 0% albo zwolnienia z VAT przed zapisaniem rozliczenia.</p>
     <label className="lx-label">Uwagi<input name="notes" maxLength={1500} defaultValue={editingManual?.notes||""}/></label>
     <p className="lx-muted">{editingManual?"Poprawiasz wyłącznie dane rozliczenia w LEXGO. Nie zmieniasz faktury wystawionej poza aplikacją ani danych w KSeF. Zmiany zostaną zapisane w historii.":"Rozliczenie jest wpisem ewidencyjnym. Nie wystawia faktury VAT ani nie wysyła jej do KSeF."}</p>
     <button className="lx-btn primary" disabled={busy||!manualTotals}><Wallet size={16}/> {editingManual?"Zapisz zmiany rozliczenia":"Zapisz rozliczenie"}</button>
