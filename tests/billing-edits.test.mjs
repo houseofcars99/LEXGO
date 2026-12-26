@@ -42,6 +42,6 @@ test('all record edits are audited and readable by administrators only',()=>{
 test('draft edits remain draft-only, without KSeF issuance or altered receivables',()=>{
  assert.match(ui,/actuals=useMemo\(\(\)=>rows\.filter\(r=>r\.source_type!=='draft'\)/);
  assert.match(ui,/nie zmienia faktury już wystawionej poza LEXGO/);
- assert.match(ui,/Nie został wystawiony ani wysłany do KSeF/);
+ assert.match(ui,/nie został wystawiony ani wysłany do KSeF/i);
  assert.match(sql,/update public\.billing_invoices set[\s\S]*?draft_content=v_snapshot/);
 });
