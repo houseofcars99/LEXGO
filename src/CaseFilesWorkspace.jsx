@@ -19,23 +19,31 @@ const capType=type=>CASE_TYPES[type]||CASE_TYPES.other;
 export default function CaseFilesWorkspace({db,orgId,cases,admin,userId,memberName,onError,onSuccess,onReload}){
  const [selectedId,setSelectedId]=useState(null),[query,setQuery]=useState(''),[typeFilter,setTypeFilter]=useState('all'),[editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[form,setForm]=useState(null);
  const [transition,setTransition]=useState(null);
- const animationTimer=useRef(null);
- useEffect(()=>()=>{if(animationTimer.current)clearTimeout(animationTimer.current);},[]);
+ const animationTimers=useRef([]);
+ const clearAnimationTimers=()=>{animationTimers.current.forEach(clearTimeout);animationTimers.current=[];};
+ useEffect(()=>()=>clearAnimationTimers(),[]);
+ const schedule=(callback,delay)=>{animationTimers.current.push(setTimeout(callback,delay));};
  const prefersReducedMotion=()=>typeof window!=='undefined'&&window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
  function openCase(id){
    if(transition)return;
+   clearAnimationTimers();
    if(prefersReducedMotion()){setSelectedId(id);return;}
    setTransition({id,direction:'open'});
-   animationTimer.current=setTimeout(()=>{setSelectedId(id);setTransition(null);animationTimer.current=null;},780);
+   // Change the underlying view before the folder animation finishes,
+   // so the last quarter can smoothly dissolve into the case contents.
+   schedule(()=>setSelectedId(id),750);
+   schedule(()=>{setTransition(null);animationTimers.current=[];},1120);
  }
  function closeCase(){
-   if(transition)return;
+   if(transition||!selectedId)return;
+   clearAnimationTimers();
    setEditing(false);
    if(prefersReducedMotion()){setSelectedId(null);return;}
    setTransition({id:selectedId,direction:'close'});
-   animationTimer.current=setTimeout(()=>{setSelectedId(null);setTransition(null);animationTimer.current=null;},690);
+   schedule(()=>setSelectedId(null),785);
+   schedule(()=>{setTransition(null);animationTimers.current=[];},1120);
  }
- useEffect(()=>{if(animationTimer.current)clearTimeout(animationTimer.current);animationTimer.current=null;setTransition(null);},[orgId]);
+ useEffect(()=>{clearAnimationTimers();setTransition(null);},[orgId]);
  useEffect(()=>{setSelectedId(null);setEditing(false);},[orgId]);
  const visible=useMemo(()=>cases.filter(c=>{
    const text=[c.client_name,c.case_number,c.title,c.court_name,capType(c.case_type).label].join(' ').toLowerCase();
