@@ -404,7 +404,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
         {clientRecords.map(c=><option key={c.id} value={c.id}>{c.display_name}{c.tax_id?' · '+c.tax_id:''}</option>)}
       </select>
     </label>
-    <p className="lx-muted">Wybór klienta uzupełni nazwę, zapisany adres, NIP, KRS i REGON. Wszystkie pola można następnie poprawić dla tego projektu.</p>
+    <p className="lx-muted">Wybór klienta uzupełni nazwę, zapisany adres, KRS i REGON oraz NIP, o ile identyfikator w kartotece jest prawidłowym NIP. Pola można poprawić dla tego projektu bez zmieniania kartoteki.</p>
     <div className="invoice-form-grid">
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
@@ -456,6 +456,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
         {clientRecords.map(c=><option key={c.id} value={c.id}>{c.display_name}{c.tax_id?' · '+c.tax_id:''}</option>)}
       </select>
     </label>
+    <p className="lx-muted">Zapisany klient uzupełni dostępne dane, ale możesz poprawić je tylko dla tego rozliczenia.</p>
     <label className="lx-label">Kontrahent
       <input name="customer_name" required minLength={2} maxLength={200} value={manualBuyer.buyer_name}
         onChange={e=>setManualBuyer(old=>({...old,buyer_name:e.target.value}))}/>
