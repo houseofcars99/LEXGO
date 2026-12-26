@@ -266,13 +266,13 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    <div className="team-actions">
     <button className="lx-btn" onClick={refresh} disabled={loading||busy}><RefreshCcw size={15}/> Odśwież</button>
     <button className="lx-btn" onClick={()=>setShowSeller(true)}><Settings2 size={15}/> Dane sprzedawcy</button>
-    <button className="lx-btn" onClick={()=>setShowForm(true)}><Plus size={15}/> Wpisz istniejącą</button>
-    <button className="lx-btn primary" onClick={()=>{if(!sellerSaved){setError('Przed utworzeniem projektu uzupełnij i zapisz dane sprzedawcy.');setShowSeller(true);}else{setError('');setShowDraft(true);}}}><FilePlus2 size={15}/> Nowy projekt faktury</button>
+    <button className="lx-btn" onClick={()=>{setEditingManual(null);setShowForm(true);}}><Plus size={15}/> Wpisz istniejącą</button>
+    <button className="lx-btn primary" onClick={openNewDraft}><FilePlus2 size={15}/> Nowy projekt faktury</button>
    </div>
   </div>
   {error&&<div className="lx-error" role="alert">{error}</div>}
   {message&&<div className="lx-success" role="status">{message}</div>}
-  <div className="lx-alert invoice-caution">Projekty służą do przygotowania danych i podglądu PDF. <b>Nie są fakturami wystawionymi i nie trafiają do KSeF.</b> Do wystawiania faktur ustrukturyzowanych potrzebna jest integracja z KSeF.</div>
+  <div className="lx-alert invoice-caution">Możesz edytować projekty faktur i wpisy rejestru. <b>Zmiana wpisu w ewidencji nie zmienia faktury już wystawionej poza LEXGO.</b> Projekty nie są fakturami wystawionymi i nie trafiają do KSeF. Każda zmiana zostaje zapisana w historii.</div>
   <div className="team-summary">
    <div><small>Istniejące faktury w rejestrze</small><strong>{actuals.length}</strong></div>
    <div><small>Nieopłacone (PLN, bez projektów)</small><strong>{money(totals.total-totals.paid)}</strong></div>
@@ -293,12 +293,15 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <td>{money(r.gross_amount,r.currency)}</td>
       <td>{isDraft?'—':money(r.amount_paid,r.currency)}</td>
       <td><span className={'lx-badge '+(done?'green':'')}>{isDraft?'Projekt · nie wystawiono':done?'Opłacono':pending>0&&Number(r.amount_paid)>0?'Częściowa wpłata':'Nieopłacono'}</span></td>
-      <td>{isDraft?<button type="button" className="lx-btn small" onClick={()=>setPrintRow(r)}><Printer size={15}/> Podgląd / PDF</button>:
+      <td><div className="invoice-record-actions">
+       {isDraft?<button type="button" className="lx-btn small" onClick={()=>setPrintRow(r)}><Printer size={15}/> Podgląd / PDF</button>:
         <div className="team-payment-editor"><input type="number" step="0.01" min="0" max={r.gross_amount}
         aria-label={'Wpłacono do faktury '+r.invoice_number} value={dirty?paidEdits[r.id]:r.amount_paid}
         onChange={e=>setPaidEdits(old=>({...old,[r.id]:e.target.value}))}/>
-        <button className="lx-btn small" disabled={!dirty||busy} onClick={()=>savePaid(r)}>Zapisz</button></div>}
-      </td>
+        <button className="lx-btn small" disabled={!dirty||busy} onClick={()=>savePaid(r)}>Wpłata</button></div>}
+       <button className="lx-btn small" type="button" disabled={busy} onClick={()=>isDraft?openDraftEdit(r):openManualEdit(r)}><Pencil size={14}/> Edytuj</button>
+       <button className="lx-btn small" type="button" onClick={()=>showHistory(r)}><History size={14}/> Historia</button>
+      </div></td>
      </tr>})}</tbody>
    </table></div>
    {!rows.length&&<p className="lx-empty">Brak dokumentów. Utwórz pierwszy projekt lub zarejestruj istniejącą fakturę.</p>}
@@ -315,9 +318,9 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    </form></div>
   </section></div>}
   {showDraft&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowDraft(false)}}><section className="lx-modal invoice-editor-modal">
-   <div className="lx-cardhead"><h2>Nowy projekt faktury</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
+   <div className="lx-cardhead"><h2>{editingDraft?"Edytuj projekt "+editingDraft.invoice_number:"Nowy projekt faktury"}</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
    <div className="lx-modalbody"><form className="lx-form" onSubmit={createDraft}>
-    <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. Numer PROJ/ROK/NNNNN zostanie nadany automatycznie.</p>
+    <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. {editingDraft?"Numer projektu pozostanie bez zmian. Przy zapisie zostanie zastosowany aktualny profil sprzedawcy i utworzony wpis w historii zmian.":"Numer PROJ/ROK/NNNNN zostanie nadany automatycznie."}</p>
     <div className="invoice-form-grid">
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
       <label className="lx-label">NIP nabywcy (opcjonalnie)<input value={draft.buyer_nip} maxLength={15} onChange={e=>changeDraft('buyer_nip',e.target.value)}/></label>
@@ -352,24 +355,39 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     </div>
     <label className="lx-label">Uwagi (opcjonalne)<textarea rows={2} maxLength={1500} value={draft.notes} onChange={e=>changeDraft('notes',e.target.value)}/></label>
     <p className="lx-muted">Zapisany projekt nie zwiększy należności kancelarii i nie zostanie przesłany do KSeF. Weryfikuj VAT, strony i daty przed wystawieniem faktury w uprawnionym systemie.</p>
-    <button className="lx-btn primary" disabled={busy||!totalsDraft}><FilePlus2 size={16}/> {busy?'Zapisywanie…':'Zapisz projekt i pokaż PDF'}</button>
+    <button className="lx-btn primary" disabled={busy||!totalsDraft}><FilePlus2 size={16}/> {busy?"Zapisywanie…":editingDraft?"Zapisz zmiany i pokaż PDF":"Zapisz projekt i pokaż PDF"}</button>
    </form></div>
   </section></div>}
   {showForm&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><section className="lx-modal">
-   <div className="lx-cardhead"><h2>Dodaj istniejącą fakturę do rejestru</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
-   <div className="lx-modalbody"><form className="lx-form" onSubmit={create}>
-    <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80}/></label>
-    <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200}/></label>
-    <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={localToday()} required/></label>
-    <label className="lx-label">Termin zapłaty<input name="due_on" type="date"/></label>
-    <label className="lx-label">Waluta<select name="currency"><option>PLN</option><option>EUR</option><option>USD</option></select></label>
-    <label className="lx-label">Kwota brutto<input name="gross_amount" type="number" min="0.01" step="0.01" required/></label>
-    <label className="lx-label">Dotychczas wpłacono<input name="amount_paid" type="number" min="0" step="0.01" defaultValue="0"/></label>
-    <label className="lx-label">Uwagi<input name="notes" maxLength={1500}/></label>
-    <p className="lx-muted">Ewidencjonujemy fakturę już wystawioną poza LEXGO. Sam wpis nie wystawia faktury.</p>
-    <button className="lx-btn primary" disabled={busy}><Wallet size={16}/> Zapisz w rejestrze</button>
+   <div className="lx-cardhead"><h2>{editingManual?"Edytuj wpis "+editingManual.invoice_number:"Dodaj istniejącą fakturę do rejestru"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
+   <div className="lx-modalbody"><form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
+    <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80} defaultValue={editingManual?.invoice_number||""}/></label>
+    <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
+    <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
+    <label className="lx-label">Termin zapłaty<input name="due_on" type="date" defaultValue={editingManual?.due_on||""}/></label>
+    <label className="lx-label">Waluta<select name="currency" defaultValue={editingManual?.currency||"PLN"}><option>PLN</option><option>EUR</option><option>USD</option></select></label>
+    <label className="lx-label">Kwota brutto<input name="gross_amount" type="number" min="0.01" step="0.01" required defaultValue={editingManual?.gross_amount??""}/></label>
+    <label className="lx-label">Dotychczas wpłacono<input name="amount_paid" type="number" min="0" step="0.01" defaultValue={editingManual?.amount_paid??"0"}/></label>
+    <label className="lx-label">Uwagi<input name="notes" maxLength={1500} defaultValue={editingManual?.notes||""}/></label>
+    <p className="lx-muted">{editingManual?"Poprawiasz wyłącznie rejestr LEXGO. Nie zmieniasz oryginalnej faktury ani danych w KSeF. Zmiany zostaną zapisane w historii.":"Ewidencjonujemy fakturę już wystawioną poza LEXGO. Sam wpis nie wystawia faktury."}</p>
+    <button className="lx-btn primary" disabled={busy}><Wallet size={16}/> {editingManual?"Zapisz zmiany w rejestrze":"Zapisz w rejestrze"}</button>
    </form></div>
   </section></div>}
+  {historyRow&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setHistoryRow(null)}}>
+   <section className="lx-modal invoice-history-modal" role="dialog" aria-modal="true" aria-label="Historia zmian rozliczenia">
+    <div className="lx-cardhead"><h2>Historia zmian: {historyRow.invoice_number}</h2>
+      <button className="lx-btn" type="button" onClick={()=>setHistoryRow(null)}><X size={15}/> Zamknij</button></div>
+    <div className="lx-modalbody">
+     {historyLoading?<p>Wczytuję historię zmian…</p>:!historyEntries.length?<p className="lx-muted">Ten wpis nie ma jeszcze zarejestrowanych zmian. Historia obejmuje edycje wykonane od wdrożenia tej funkcji.</p>:
+     <div className="invoice-change-list">{historyEntries.map(change=><div className="invoice-change-item" key={change.id}>
+       <b>{new Date(change.changed_at).toLocaleString('pl-PL')}</b>
+       <small>Zmienił użytkownik: {change.changed_by||'Operacja systemowa'}</small>
+       <p>Zmodyfikowane pola: {historyDiff(change).join(', ')||'Odświeżono zapis'}</p>
+       <small>Brutto przed: {money(change.previous_data?.gross_amount,change.previous_data?.currency)} · po: {money(change.current_data?.gross_amount,change.current_data?.currency)}</small>
+      </div>)}</div>}
+    </div>
+   </section>
+  </div>}
   {printRow&&<div className="lx-backdrop invoice-print-overlay" onClick={e=>{if(e.target===e.currentTarget)setPrintRow(null)}}>
    <section className="invoice-preview-modal" role="dialog" aria-modal="true" aria-label="Podgląd projektu faktury">
     <header className="invoice-preview-toolbar">
