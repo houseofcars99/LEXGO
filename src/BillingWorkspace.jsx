@@ -421,7 +421,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
       <p className="lx-muted">Ten historyczny wpis ma tylko kwotę brutto {money(editingManual.gross_amount,editingManual.currency)}.
         Wpisz właściwą kwotę netto i wybierz rzeczywistą stawkę VAT — nie zakładamy jej automatycznie.</p>}
     {['0','zw'].includes(manualData.vat)&&
-      <p className="lx-muted">Zweryfikuj podstawę prawną zastosowania stawki 0% albo zwolnienia z VAT przed zapisaniem rozliczenia.</p>
+      <p className="lx-muted">Zweryfikuj podstawę prawną zastosowania stawki 0% albo zwolnienia z VAT przed zapisaniem rozliczenia.</p>}
     <label className="lx-label">Uwagi<input name="notes" maxLength={1500} defaultValue={editingManual?.notes||""}/></label>
     <p className="lx-muted">{editingManual?"Poprawiasz wyłącznie dane rozliczenia w LEXGO. Nie zmieniasz faktury wystawionej poza aplikacją ani danych w KSeF. Zmiany zostaną zapisane w historii.":"Rozliczenie jest wpisem ewidencyjnym. Nie wystawia faktury VAT ani nie wysyła jej do KSeF."}</p>
     <button className="lx-btn primary" disabled={busy||!manualTotals}><Wallet size={16}/> {editingManual?"Zapisz zmiany rozliczenia":"Zapisz rozliczenie"}</button>
