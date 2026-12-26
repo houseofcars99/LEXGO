@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {FolderOpen,Search,Landmark,UserRound,Scale,FileText,CheckCircle2,Pencil,Save,X} from 'lucide-react';
 import CaseTaskArchive from './CaseTaskArchive.jsx';
+import DocumentsWorkspace from './DocumentsWorkspace.jsx';
 import './caseFiles.css';
 
 export const CASE_TYPES={
@@ -15,7 +16,7 @@ export const CASE_TYPES={
 };
 const capType=type=>CASE_TYPES[type]||CASE_TYPES.other;
 
-export default function CaseFilesWorkspace({db,orgId,cases,admin,memberName,onError,onSuccess,onReload}){
+export default function CaseFilesWorkspace({db,orgId,cases,admin,userId,memberName,onError,onSuccess,onReload}){
  const [selectedId,setSelectedId]=useState(null),[query,setQuery]=useState(''),[typeFilter,setTypeFilter]=useState('all'),[editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[form,setForm]=useState(null);
  useEffect(()=>{setSelectedId(null);setEditing(false);},[orgId]);
  const visible=useMemo(()=>cases.filter(c=>{
@@ -81,6 +82,7 @@ export default function CaseFilesWorkspace({db,orgId,cases,admin,memberName,onEr
        </div>}
     </section>
     <CaseTaskArchive db={db} orgId={orgId} cases={cases} fixedCaseId={selected.id} memberName={memberName} onError={onError}/>
+    <div className="cf-documents"><DocumentsWorkspace key={selected.id} db={db} orgId={orgId} cases={[selected]} focusCaseId={selected.id} userId={userId} admin={admin}/></div>
   </>}
  </div>;
 }
