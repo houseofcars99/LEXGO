@@ -300,6 +300,7 @@ function App() {
           {tab==='deadlines'&&<CalendarWorkspace db={db} orgId={orgId} cases={data.cases}
             userId={session.user.id} admin={admin} onError={setError}
             onNewDeadline={()=>setForm('deadline')}
+            onConfirmDeadline={(id)=>{const entry=data.deadlines.find(d=>d.id===id);if(entry)confirmDeadline(entry);}}
             onOpenDocument={(caseId,documentId)=>{setCurrentCase(caseId);setFocusedDocumentId(documentId);setTab('documents');}}/>}
           {tab==='documents'&&<DocumentsWorkspace db={db} orgId={orgId} cases={data.cases} userId={session.user.id} admin={admin}
             focusCaseId={currentCase} focusDocumentId={focusedDocumentId}/>}
