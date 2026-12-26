@@ -1,29 +1,117 @@
 .cf-header{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:20px}.cf-header h2{color:#1b304d;font-size:26px;margin:6px 0}.cf-header p{margin:0;color:#7e8da1;font-size:13px}.cf-filters{display:flex;gap:12px;margin-bottom:15px}.cf-search{display:flex;align-items:center;gap:10px;background:white;border:1px solid #dfe7ef;border-radius:10px;padding:0 12px;flex:1;min-width:0;color:#7b8da4}.cf-search input{border:0;outline:0;min-width:0;width:100%;padding:13px 0;color:#263a54}.cf-filters select{border:1px solid #dfe7ef;border-radius:10px;padding:11px 12px;background:white;color:#314765}.cf-key{display:flex;flex-wrap:wrap;gap:9px 16px;margin:0 0 20px;font-size:11px;color:#667990}.cf-key span{display:inline-flex;align-items:center;gap:6px}.cf-key i{height:9px;width:9px;border-radius:50%}.cf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:18px}.cf-cover{text-align:left;display:flex;flex-direction:column;min-height:320px;padding:0;border:1px solid #dce5ef;border-top:6px solid var(--case-color);border-radius:13px;background:#fff;box-shadow:0 4px 17px #2136500b;overflow:hidden;transition:box-shadow .16s,transform .16s}.cf-cover:hover{box-shadow:0 10px 24px #2136501d;transform:translateY(-2px)}.cf-cover:focus-visible{outline:2px solid #426ed0;outline-offset:3px}.cf-cover-top{display:flex;align-items:center;gap:9px;padding:19px 19px 0;color:var(--case-color);font-size:12px;letter-spacing:.08em}.cf-type{font-size:11px;font-weight:700;color:var(--case-color);margin:10px 19px 0}.cf-cover-body{padding:21px 19px 19px;display:grid;gap:5px}.cf-cover-body small{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:#8291a3;margin-top:8px}.cf-cover-body strong{font-size:16px;line-height:1.35;color:#213653;overflow-wrap:anywhere}.cf-cover-body b{font-size:13px;line-height:1.4;color:#344a67;overflow-wrap:anywhere}.cf-cover-bottom{margin-top:auto;background:#f8fafc;border-top:1px solid #ebeff5;padding:13px 19px;font-size:12px;font-weight:800;color:#344b6b;display:flex;justify-content:space-between}.cf-detail{background:#fff;border:1px solid #dfe7ef;border-top:7px solid var(--case-color);border-radius:13px;overflow:hidden;box-shadow:0 5px 16px #20334c0d}.cf-detail-head{display:flex;align-items:center;justify-content:space-between;padding:18px 24px;border-bottom:1px solid #e8eef5;gap:14px}.cf-detail-head>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.cf-detail-label{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#284360}.cf-detail-type{font-size:11px;color:var(--case-color);font-weight:750;border:1px solid currentColor;border-radius:20px;padding:5px 10px}.cf-detail-body{padding:23px 24px;display:grid;grid-template-columns:1fr 1fr;gap:23px}.cf-detail-body div{display:grid;gap:6px}.cf-detail-body small{font-size:11px;font-weight:700;letter-spacing:.07em;color:#8694a8;text-transform:uppercase}.cf-detail-body strong{font-size:16px;color:#1f3553;overflow-wrap:anywhere}.cf-subject{grid-column:span 2}.cf-edit{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:24px}.cf-edit label{display:grid;gap:7px;font-size:12px;color:#4c607c;font-weight:800}.cf-edit input,.cf-edit select{width:100%;padding:11px;border:1px solid #d9e3ed;border-radius:8px;color:#253a56}.cf-edit-actions{grid-column:span 2;display:flex;gap:9px;justify-content:flex-end}@media(max-width:700px){.cf-header{flex-direction:column;align-items:flex-start}.cf-filters{flex-direction:column}.cf-detail-body,.cf-edit{grid-template-columns:1fr}.cf-subject,.cf-edit-actions{grid-column:auto}}
-/* Lightweight 3D file-cover transition. Uses CSS only, with no animation library. */
-.cf-opening-overlay{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:rgba(13,25,46,.57);backdrop-filter:blur(4px);pointer-events:all;animation:cfBackdropIn .18s ease-out both}
-.cf-opening-scene{perspective:1150px;display:grid;justify-items:center;gap:26px;padding:24px;width:min(92vw,480px)}
-.cf-opening-folder{position:relative;width:min(75vw,325px);aspect-ratio:0.79;transform-style:preserve-3d;filter:drop-shadow(0 22px 18px rgba(0,0,0,.24));transform:rotateX(8deg) rotateY(-7deg);animation:cfFolderEnter .78s ease-in-out both}
-.cf-opening-back,.cf-opening-pages,.cf-opening-front{position:absolute;inset:0;border-radius:8px 17px 17px 8px;backface-visibility:hidden}
-.cf-opening-back{background:color-mix(in srgb,var(--case-color) 20%,#fff);border:2px solid var(--case-color);transform:translateZ(-7px)}
-.cf-opening-pages{inset:11px 9px 10px 17px;transform:translateZ(1px);background:#fcfcfc;box-shadow:2px 3px 0 #e1e5eb,4px 5px 0 #cfd7e2;overflow:hidden}
-.cf-opening-pages i{display:block;height:1px;background:#dfe4ec;margin:25px 22px 0}
-.cf-opening-front{display:flex;flex-direction:column;text-align:left;background:linear-gradient(120deg,#fff 0%,#f8fafc 94%);border-top:8px solid var(--case-color);border-left:7px solid color-mix(in srgb,var(--case-color) 80%,#fff);padding:27px 26px 0;box-shadow:inset 8px 0 12px rgba(12,39,70,.055),8px 8px 18px rgba(0,0,0,.12);transform-origin:left center;transform:translateZ(9px);overflow:hidden}
-.cf-opening-mark{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:.14em;color:var(--case-color)}
-.cf-opening-title{font-size:clamp(18px,3vw,25px);font-weight:800;line-height:1.3;margin-top:45px;color:#213553;overflow-wrap:anywhere;max-height:100px;overflow:hidden}
+
+/* Refined, GPU-friendly folder opening: single easing curve, page lift and
+   a long overlay dissolve to the underlying dossier. */
+.cf-opening-overlay{
+ position:fixed;inset:0;z-index:60;display:grid;place-items:center;
+ background:rgba(13,25,46,.6);pointer-events:all;
+ backdrop-filter:blur(4px);
+ animation:cfOverlaySequence 1.12s ease-in-out both;
+}
+.cf-opening-scene{
+ perspective:1300px;display:grid;justify-items:center;gap:26px;
+ padding:24px;width:min(92vw,480px);
+}
+.cf-opening-folder{
+ position:relative;width:min(75vw,325px);aspect-ratio:.79;
+ transform-style:preserve-3d;
+ filter:drop-shadow(0 22px 18px rgba(0,0,0,.24));
+ transform:rotateX(8deg) rotateY(-7deg);
+ will-change:transform,opacity;
+}
+.cf-opening-back,.cf-opening-pages,.cf-opening-front{
+ position:absolute;inset:0;border-radius:8px 17px 17px 8px;
+ backface-visibility:hidden;
+}
+.cf-opening-back{
+ background:color-mix(in srgb,var(--case-color) 20%,#fff);
+ border:2px solid var(--case-color);transform:translateZ(-7px);
+}
+.cf-opening-pages{
+ inset:11px 9px 10px 17px;transform:translateZ(1px);
+ background:#fcfcfc;box-shadow:2px 3px 0 #e1e5eb,4px 5px 0 #cfd7e2;
+ overflow:hidden;will-change:transform;
+}
+.cf-opening-pages i{
+ display:block;height:1px;background:#dfe4ec;margin:25px 22px 0;
+}
+.cf-opening-front{
+ display:flex;flex-direction:column;text-align:left;
+ background:linear-gradient(120deg,#fff 0%,#f8fafc 94%);
+ border-top:8px solid var(--case-color);
+ border-left:7px solid color-mix(in srgb,var(--case-color) 80%,#fff);
+ padding:27px 26px 0;overflow:hidden;
+ box-shadow:inset 8px 0 12px rgba(12,39,70,.055),8px 8px 18px rgba(0,0,0,.12);
+ transform-origin:left center;transform:translateZ(9px);
+ will-change:transform;
+}
+.cf-opening-mark{
+ display:flex;align-items:center;gap:10px;font-size:12px;
+ letter-spacing:.14em;color:var(--case-color);
+}
+.cf-opening-title{
+ font-size:clamp(18px,3vw,25px);font-weight:800;line-height:1.3;
+ margin-top:45px;color:#213553;overflow-wrap:anywhere;max-height:100px;overflow:hidden;
+}
 .cf-opening-sygn{font-size:14px;font-weight:700;color:#4e6480;margin-top:17px}
 .cf-opening-subject{font-size:12px;line-height:1.5;color:#6b7b90;margin-top:20px;overflow-wrap:anywhere;max-height:76px;overflow:hidden}
-.cf-opening-stripe{margin-top:auto;margin-left:-26px;margin-right:-26px;background:var(--case-color);color:white;padding:13px 20px;text-transform:uppercase;letter-spacing:.1em;font-size:10px;font-weight:800}
-.cf-opening-caption{font-size:13px;color:white;font-weight:700;letter-spacing:.015em;text-shadow:0 2px 6px #0005}
-.cf-opening-open .cf-opening-front{animation:cfOpenCover .78s cubic-bezier(.27,.65,.32,1) both}
-.cf-opening-close .cf-opening-front{animation:cfCloseCover .69s cubic-bezier(.25,.55,.3,1) both}
-.cf-opening-close .cf-opening-folder{animation:cfFolderClose .69s ease-in-out both}
-.cf-opening-open .cf-opening-pages{animation:cfOpenPages .78s ease-in-out both}
-.cf-opening-close .cf-opening-pages{animation:cfClosePages .69s ease-in-out both}
-@keyframes cfBackdropIn{from{opacity:0}to{opacity:1}}
-@keyframes cfFolderEnter{0%{opacity:0;transform:translateY(25px) rotateX(10deg) rotateY(-13deg) scale(.86)}35%{opacity:1;transform:translateY(0) rotateX(8deg) rotateY(-7deg) scale(1)}100%{opacity:1;transform:rotateX(6deg) rotateY(-6deg) scale(1.035)}}
-@keyframes cfFolderClose{0%{transform:rotateX(6deg) rotateY(-6deg) scale(1.035)}100%{transform:translateY(14px) rotateX(8deg) rotateY(-9deg) scale(.91)}}
-@keyframes cfOpenCover{0%,23%{transform:translateZ(9px) rotateY(0deg)}100%{transform:translateZ(9px) rotateY(-151deg)}}
-@keyframes cfCloseCover{0%{transform:translateZ(9px) rotateY(-151deg)}80%,100%{transform:translateZ(9px) rotateY(0deg)}}
-@keyframes cfOpenPages{0%,30%{transform:translateZ(1px) rotateY(0)}70%{transform:translateZ(1px) rotateY(-5deg)}100%{transform:translateZ(1px) rotateY(0)}}
-@keyframes cfClosePages{0%{transform:translateZ(1px) rotateY(-5deg)}100%{transform:translateZ(1px) rotateY(0)}}
-@media (prefers-reduced-motion:reduce){.cf-opening-overlay,.cf-opening-folder,.cf-opening-front,.cf-opening-pages{animation:none!important;transition:none!important}}
+.cf-opening-stripe{
+ margin-top:auto;margin-left:-26px;margin-right:-26px;
+ background:var(--case-color);color:white;padding:13px 20px;
+ text-transform:uppercase;letter-spacing:.1em;font-size:10px;font-weight:800;
+}
+.cf-opening-caption{
+ font-size:13px;color:white;font-weight:700;letter-spacing:.015em;
+ text-shadow:0 2px 6px #0005;
+ animation:cfCaptionFade 1.12s ease-in-out both;
+}
+.cf-opening-open .cf-opening-folder{animation:cfFolderRise 1.12s cubic-bezier(.22,.75,.22,1) both}
+.cf-opening-close .cf-opening-folder{animation:cfFolderSettle 1.12s cubic-bezier(.22,.75,.22,1) both}
+.cf-opening-open .cf-opening-front{animation:cfOpenCoverSmooth 1.12s cubic-bezier(.32,.08,.23,1) both}
+.cf-opening-close .cf-opening-front{animation:cfCloseCoverSmooth 1.12s cubic-bezier(.32,.08,.23,1) both}
+.cf-opening-open .cf-opening-pages{animation:cfPagesLift 1.12s cubic-bezier(.28,.65,.25,1) both}
+.cf-opening-close .cf-opening-pages{animation:cfPagesSettle 1.12s cubic-bezier(.28,.65,.25,1) both}
+@keyframes cfOverlaySequence{
+ 0%{opacity:0}
+ 12%{opacity:1}
+ 65%{opacity:1}
+ 100%{opacity:0}
+}
+@keyframes cfCaptionFade{
+ 0%{opacity:0;transform:translateY(7px)}
+ 24%{opacity:1;transform:translateY(0)}
+ 65%{opacity:1}
+ 100%{opacity:0;transform:translateY(-8px)}
+}
+@keyframes cfFolderRise{
+ 0%{opacity:.75;transform:translate3d(0,22px,0) rotateX(10deg) rotateY(-10deg) scale(.93)}
+ 30%{opacity:1;transform:translate3d(0,0,0) rotateX(7deg) rotateY(-5deg) scale(1)}
+ 75%{transform:translate3d(0,-5px,0) rotateX(5deg) rotateY(-4deg) scale(1.035)}
+ 100%{transform:translate3d(0,-5px,0) rotateX(5deg) rotateY(-4deg) scale(1.035)}
+}
+@keyframes cfFolderSettle{
+ 0%{transform:translate3d(0,-5px,0) rotateX(5deg) rotateY(-4deg) scale(1.035)}
+ 65%{transform:translate3d(0,0,0) rotateX(7deg) rotateY(-5deg) scale(1)}
+ 100%{transform:translate3d(0,12px,0) rotateX(9deg) rotateY(-8deg) scale(.96)}
+}
+@keyframes cfOpenCoverSmooth{
+ 0%,13%{transform:translateZ(9px) rotateY(0deg)}
+ 67%,100%{transform:translateZ(9px) rotateY(-158deg)}
+}
+@keyframes cfCloseCoverSmooth{
+ 0%,8%{transform:translateZ(9px) rotateY(-158deg)}
+ 72%,100%{transform:translateZ(9px) rotateY(0deg)}
+}
+@keyframes cfPagesLift{
+ 0%,24%{transform:translateZ(1px) rotateY(0deg)}
+ 45%{transform:translateZ(3px) rotateY(-7deg)}
+ 76%,100%{transform:translateZ(1px) rotateY(0deg)}
+}
+@keyframes cfPagesSettle{
+ 0%{transform:translateZ(3px) rotateY(-7deg)}
+ 72%,100%{transform:translateZ(1px) rotateY(0deg)}
+}
+@media (prefers-reduced-motion:reduce){
+ .cf-opening-overlay,.cf-opening-folder,.cf-opening-front,
+ .cf-opening-pages,.cf-opening-caption{animation:none!important;transition:none!important}
+}
