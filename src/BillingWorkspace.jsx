@@ -319,7 +319,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   </section></div>}
   {showDraft&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowDraft(false)}}><section className="lx-modal invoice-editor-modal">
    <div className="lx-cardhead"><h2>{editingDraft?"Edytuj projekt "+editingDraft.invoice_number:"Nowy projekt faktury"}</h2><button className="lx-btn" type="button" onClick={()=>setShowDraft(false)}><X size={15}/> Zamknij</button></div>
-   <div className="lx-modalbody"><form className="lx-form" onSubmit={createDraft}>
+   <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form className="lx-form" onSubmit={createDraft}>
     <p className="lx-muted">Sprzedawca: <b>{seller.legal_name}</b> · NIP {seller.nip}. {editingDraft?"Numer projektu pozostanie bez zmian. Przy zapisie zostanie zastosowany aktualny profil sprzedawcy i utworzony wpis w historii zmian.":"Numer PROJ/ROK/NNNNN zostanie nadany automatycznie."}</p>
     <div className="invoice-form-grid">
       <label className="lx-label">Nabywca — nazwa / imię i nazwisko<input value={draft.buyer_name} required maxLength={200} onChange={e=>changeDraft('buyer_name',e.target.value)}/></label>
@@ -360,7 +360,7 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   </section></div>}
   {showForm&&<div className="lx-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><section className="lx-modal">
    <div className="lx-cardhead"><h2>{editingManual?"Edytuj wpis "+editingManual.invoice_number:"Dodaj istniejącą fakturę do rejestru"}</h2><button className="lx-btn" type="button" onClick={()=>setShowForm(false)}>Zamknij</button></div>
-   <div className="lx-modalbody"><form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
+   <div className="lx-modalbody">{error&&<p className="lx-error" role="alert">{error}</p>}<form key={editingManual?.id||"new-manual"} className="lx-form" onSubmit={create}>
     <label className="lx-label">Numer wystawionej faktury<input name="invoice_number" required maxLength={80} defaultValue={editingManual?.invoice_number||""}/></label>
     <label className="lx-label">Kontrahent<input name="customer_name" required minLength={2} maxLength={200} defaultValue={editingManual?.customer_name||""}/></label>
     <label className="lx-label">Data wystawienia<input name="issue_date" type="date" defaultValue={editingManual?.issue_date||localToday()} required/></label>
