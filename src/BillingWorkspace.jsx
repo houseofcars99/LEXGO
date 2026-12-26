@@ -1,13 +1,14 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Receipt,Plus,RefreshCcw,Wallet,Printer,FilePlus2,Settings2,X,Save,Trash2,Pencil,History} from 'lucide-react';
-import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals} from './invoiceDraft.mjs';
+import {amountPLN,draftTotals,prepareDraft,validateNip,VAT_RATES,manualTaxTotals,optionalRegistryNumber,clientToInvoiceBuyer} from './invoiceDraft.mjs';
 import './team.css';
 
 const money=(v,curr='PLN')=>new Intl.NumberFormat('pl-PL',{style:'currency',currency:curr}).format(Number(v||0));
 const localToday=()=>new Date().toLocaleDateString('sv-SE');
-const defaultSeller={legal_name:'',address:'',nip:'',bank_account:''};
+const defaultSeller={legal_name:'',address:'',nip:'',bank_account:'',krs:'',regon:''};
+const emptyBuyer=()=>({client_id:'',buyer_name:'',buyer_address:'',buyer_nip:'',buyer_krs:'',buyer_regon:''});
 const initialDraft=()=>({
- buyer_name:'',buyer_address:'',buyer_nip:'',
+ ...emptyBuyer(),
  issue_date:localToday(),sale_date:localToday(),due_on:localToday(),
  payment_method:'przelew',notes:'',
  items:[{id:1,description:'Usługa prawna',quantity:'1',unit_net:'500.00',vat:'23',vat_basis:''}]
@@ -32,8 +33,14 @@ function DraftPaper({row}){
     <div><small>Termin zapłaty</small><b>{row.due_on}</b></div>
    </div>
    <div className="invoice-paper-parties">
-    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{seller.address}</p><p>NIP: {seller.nip}</p></div>
-    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{data.buyer_address}</p><p>{data.buyer_nip?'NIP: '+data.buyer_nip:'Osoba fizyczna / brak NIP'}</p></div>
+    <div><small>SPRZEDAWCA</small><b>{seller.legal_name}</b><p>{seller.address}</p>
+      <p>NIP: {seller.nip}</p>
+      {seller.krs&&<p>KRS: {seller.krs}</p>}
+      {seller.regon&&<p>REGON: {seller.regon}</p>}</div>
+    <div><small>NABYWCA</small><b>{data.buyer_name}</b><p>{data.buyer_address}</p>
+      <p>{data.buyer_nip?'NIP: '+data.buyer_nip:'Brak podanego NIP'}</p>
+      {data.buyer_krs&&<p>KRS: {data.buyer_krs}</p>}
+      {data.buyer_regon&&<p>REGON: {data.buyer_regon}</p>}</div>
    </div>
    <table className="invoice-paper-items"><thead><tr>
     <th>Lp.</th><th>Nazwa usługi</th><th>Ilość</th><th>Cena netto</th><th>VAT</th><th>Netto</th><th>VAT kwota</th><th>Brutto</th>
@@ -67,9 +74,11 @@ function DraftPaper({row}){
 }
 export default function BillingWorkspace({db,orgId,admin,userId}){
  const [rows,setRows]=useState([]),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
+ const [clientRecords,setClientRecords]=useState([]);
  const [showForm,setShowForm]=useState(false),[showDraft,setShowDraft]=useState(false),[showSeller,setShowSeller]=useState(false);
  const [editingManual,setEditingManual]=useState(null),[editingDraft,setEditingDraft]=useState(null);
  const [manualData,setManualData]=useState({net:'',vat:'23',currency:'PLN'});
+ const [manualBuyer,setManualBuyer]=useState(emptyBuyer);
  const [historyRow,setHistoryRow]=useState(null),[historyEntries,setHistoryEntries]=useState([]),[historyLoading,setHistoryLoading]=useState(false);
  const [seller,setSeller]=useState(defaultSeller),[sellerSaved,setSellerSaved]=useState(false);
  const [draft,setDraft]=useState(initialDraft);
@@ -77,19 +86,24 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
  const [printRow,setPrintRow]=useState(null),[error,setError]=useState(''),[message,setMessage]=useState('');
  const [paidEdits,setPaidEdits]=useState({});
  async function refresh(){
-  if(!admin||!orgId){setRows([]);setSellerSaved(false);return;}
+  if(!admin||!orgId){setRows([]);setSellerSaved(false);setClientRecords([]);return;}
   setLoading(true);
   try{
-   const [list,s]=await Promise.all([
+   const [list,s,clientsResult]=await Promise.all([
     db.from('billing_invoices')
       .select('id,invoice_number,customer_name,issue_date,due_on,currency,net_amount,vat_rate,vat_amount,gross_amount,amount_paid,notes,source_type,draft_content,updated_at')
       .eq('organization_id',orgId).order('issue_date',{ascending:false}).limit(150),
     db.from('billing_seller_profiles')
-      .select('legal_name,address,nip,bank_account').eq('organization_id',orgId).maybeSingle()
+      .select('legal_name,address,nip,bank_account,krs,regon').eq('organization_id',orgId).maybeSingle(),
+    db.from('clients')
+      .select('id,kind,display_name,tax_id,address,krs,regon')
+      .eq('organization_id',orgId).order('display_name').limit(1000)
    ]);
    if(list.error)throw list.error;
    if(s.error)throw s.error;
-   setRows(list.data||[]);setSeller(s.data||defaultSeller);setSellerSaved(Boolean(s.data));
+   if(clientsResult.error)throw clientsResult.error;
+   setRows(list.data||[]);setSeller({...defaultSeller,...(s.data||{})});setSellerSaved(Boolean(s.data));
+   setClientRecords(clientsResult.data||[]);
   }catch(e){setError('Odczyt rejestru finansowego: '+e.message)}
   finally{setLoading(false);}
  }
@@ -110,6 +124,16 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   setNextItemId(v=>v+1);
  }
 
+ function applyClientToDraft(id){
+   const client=clientRecords.find(c=>c.id===id);
+   if(!client){setDraft(old=>({...old,client_id:''}));return;}
+   setDraft(old=>({...old,...clientToInvoiceBuyer(client)}));
+ }
+ function applyClientToManual(id){
+   const client=clientRecords.find(c=>c.id===id);
+   if(!client){setManualBuyer(old=>({...old,client_id:''}));return;}
+   setManualBuyer(old=>({...old,...clientToInvoiceBuyer(client)}));
+ }
  function openManualEdit(row){
   setError('');setMessage('');
   setManualData({
@@ -117,11 +141,20 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
     vat:row.vat_rate||'23',
     currency:row.currency||'PLN'
   });
+  setManualBuyer({
+    client_id:row.client_id||'',
+    buyer_name:row.customer_name||'',
+    buyer_address:row.buyer_address||'',
+    buyer_nip:row.buyer_nip||'',
+    buyer_krs:row.buyer_krs||'',
+    buyer_regon:row.buyer_regon||''
+  });
   setEditingManual(row);setShowForm(true);
  }
  function openNewManual(){
   setError('');setMessage('');
   setManualData({net:'',vat:'23',currency:'PLN'});
+  setManualBuyer(emptyBuyer());
   setEditingManual(null);
   setShowForm(true);
  }
@@ -139,6 +172,9 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
    buyer_name:String(d.buyer_name||row.customer_name),
    buyer_address:String(d.buyer_address||''),
    buyer_nip:String(d.buyer_nip||''),
+   buyer_krs:String(d.buyer_krs||''),
+   buyer_regon:String(d.buyer_regon||''),
+   client_id:String(d.client_id||row.client_id||''),
    issue_date:String(d.issue_date||row.issue_date),
    sale_date:String(d.sale_date||row.issue_date),
    due_on:String(d.due_on||row.due_on||row.issue_date),
@@ -170,6 +206,8 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const before=entry.previous_data||{},after=entry.current_data||{};
   const fields={
    invoice_number:'Numer w rejestrze',customer_name:'Kontrahent',
+   client_id:'Wybrany klient',buyer_address:'Adres nabywcy',
+   buyer_nip:'NIP nabywcy',buyer_krs:'KRS nabywcy',buyer_regon:'REGON nabywcy',
    issue_date:'Data',due_on:'Termin płatności',currency:'Waluta',
    net_amount:'Kwota netto',vat_rate:'Stawka VAT',vat_amount:'Kwota VAT',
    gross_amount:'Kwota brutto',amount_paid:'Wpłacono',notes:'Uwagi'
@@ -186,7 +224,11 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   e.preventDefault();if(!admin)return;
   setBusy(true);setError('');setMessage('');
   try{
-   const normalized={...seller,legal_name:seller.legal_name.trim(),address:seller.address.trim(),nip:validateNip(seller.nip),bank_account:seller.bank_account.trim()};
+   const normalized={...seller,legal_name:seller.legal_name.trim(),address:seller.address.trim(),
+    nip:validateNip(seller.nip),
+    krs:optionalRegistryNumber(seller.krs,'krs')||null,
+    regon:optionalRegistryNumber(seller.regon,'regon')||null,
+    bank_account:seller.bank_account.trim()};
    if(normalized.legal_name.length<2||normalized.address.length<5)throw Error('Uzupełnij nazwę i adres sprzedawcy');
    const {error:e}=await db.from('billing_seller_profiles').upsert({
      organization_id:orgId,...normalized,updated_by:userId,updated_at:new Date().toISOString()
@@ -225,13 +267,21 @@ export default function BillingWorkspace({db,orgId,admin,userId}){
   const fd=new FormData(e.currentTarget);
   try{
    const calculated=manualTaxTotals(manualData.net,manualData.vat);
+   const name=String(manualBuyer.buyer_name||'').trim();
+   const address=String(manualBuyer.buyer_address||'').trim();
+   const nip=validateNip(manualBuyer.buyer_nip,{optional:true});
+   const krs=optionalRegistryNumber(manualBuyer.buyer_krs,'krs');
+   const regon=optionalRegistryNumber(manualBuyer.buyer_regon,'regon');
+   if(address.length>500)throw Error('Adres kontrahenta może mieć maksymalnie 500 znaków.');
    const gross=calculated.grossCents/100;
    const paid=Number(fd.get('amount_paid')||0);
    if(!Number.isFinite(paid)||paid<0||paid>gross||Math.round(paid*100)/100!==paid)
     throw Error('Wpłata musi być nieujemną kwotą brutto w pełnych groszach, nie większą od kwoty rozliczenia.');
    const fields={
     invoice_number:String(fd.get('invoice_number')||'').trim(),
-    customer_name:String(fd.get('customer_name')||'').trim(),
+    customer_name:name,
+    client_id:manualBuyer.client_id||null,
+    buyer_address:address||null,buyer_nip:nip||null,buyer_krs:krs||null,buyer_regon:regon||null,
     issue_date:fd.get('issue_date'),due_on:fd.get('due_on')||null,
     currency:manualData.currency,net_amount:calculated.netCents/100,vat_rate:calculated.vatRate,gross_amount:gross,amount_paid:paid,
     notes:String(fd.get('notes')||'').trim()
