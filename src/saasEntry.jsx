@@ -10,14 +10,14 @@ import LexgoAIWorkspace from './LexgoAIWorkspace.jsx';
 import TeamWorkspace from './TeamWorkspace.jsx';
 import BillingWorkspace from './BillingWorkspace.jsx';
 import TaskReviewWorkspace from './TaskReviewWorkspace.jsx';
-import CaseTaskArchive from './CaseTaskArchive.jsx';
+import CaseFilesWorkspace, {CASE_TYPES} from './CaseFilesWorkspace.jsx';
 import CalendarColorSettings from './CalendarColorSettings.jsx';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const MENU = [
-  ['dashboard','Pulpit',LayoutDashboard],['cases','Sprawy',BriefcaseBusiness],['clients','Klienci',Users],
+  ['dashboard','Pulpit',LayoutDashboard],['cases','Sprawy',BriefcaseBusiness],['files','Akta',FileText],['clients','Klienci',Users],
   ['team','Zespół',UsersRound],['tasks','Zadania',ListTodo],['documents','Dokumenty',FileText],['deadlines','Kalendarz',CalendarDays],
   ['ai','LEXGO AI',BrainCircuit],['billing','Rozliczenia',Receipt],['integrations','Integracje',Link2],['settings','Ustawienia',Settings]
 ];
@@ -156,7 +156,7 @@ function App() {
     setLoading(true);
     try{
       const [c,t,d,m,p]=await Promise.all([
-        db.from('cases').select('id,title,case_number,client_name,organization_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
+        db.from('cases').select('id,title,case_number,client_name,court_name,case_type,organization_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
         db.from('tasks').select('id,title,status,due_on,case_id,organization_id,assignee_id').eq('organization_id',orgId).order('created_at',{ascending:false}),
         db.from('deadlines').select('id,title,due_on,received_on,review_status,case_id,organization_id,source_note').eq('organization_id',orgId).order('due_on'),
         db.from('memberships').select('user_id,role').eq('organization_id',orgId),
@@ -195,6 +195,8 @@ function App() {
       title:words(fd.get('title')),
       case_number:words(fd.get('number')),
       client_name:selected?.display_name || words(fd.get('client')),
+      court_name:words(fd.get('court')),
+      case_type:words(fd.get('case_type'))||'civil',
       created_by:session.user.id
     };
     if(selected && data.crmReady) payload.client_id = selected.id;
@@ -263,6 +265,8 @@ function App() {
     case:<form className="lx-form" onSubmit={onForm(makeCase)}>
       {input('title','Nazwa sprawy','Przedmiot sprawy')}
       {input('number','Sygnatura','I C 123/26','text',false)}
+      {input('court','Sąd','Sąd Rejonowy we Wrocławiu','text',false)}
+      <label className="lx-label">Rodzaj sprawy<select name="case_type" defaultValue="civil">{Object.entries(CASE_TYPES).map(([key,v])=><option key={key} value={key}>{v.label}</option>)}</select></label>
       {data.crmReady && data.clients.length > 0 && <label className="lx-label">Wybierz klienta z kartoteki
         <select name="client_id" defaultValue=""><option value="">— Bez powiązania —</option>
           {data.clients.map(c=><option key={c.id} value={c.id}>{c.display_name}</option>)}
@@ -292,7 +296,8 @@ function App() {
             <div className="lx-grid"><section className="lx-card"><div className="lx-cardhead"><h2>Ostatnie sprawy</h2><button onClick={()=>setTab('cases')}>Wszystkie</button></div>{data.cases.slice(0,6).map(c=><div className="lx-row" key={c.id}><div><b>{c.title}</b><small>{c.case_number||'Bez sygnatury'} · {c.client_name||'Bez klienta'}</small></div><span className="lx-badge">Sprawa</span></div>)}{!data.cases.length&&<p className="lx-empty">Brak spraw. Dodaj pierwszą w module Sprawy.</p>}</section>
             <section className="lx-card"><div className="lx-cardhead"><h2>{admin?'Zadania zespołu':'Moje zadania'}</h2><button onClick={()=>setTab('tasks')}>Zadania</button></div>{openTasks.slice(0,6).map(t=><div className="lx-row" key={t.id}><div><b>{t.title}</b><small>{nice(t.due_on)} · {byCase(t.case_id)?.case_number||'Sprawa'}{admin?' · '+memberName(t.assignee_id):''}</small></div><Clock3 size={17}/></div>)}{!openTasks.length&&<p className="lx-empty">Brak otwartych zadań.</p>}</section></div>
           </>}
-          {tab==='cases'&&<><section className="lx-card"><div className="lx-cardhead"><h2>Rejestr spraw</h2>{admin&&<button className="lx-btn primary" onClick={()=>setForm('case')}><Plus size={15}/> Dodaj sprawę</button>}</div><div className="lx-search"><Search size={17}/><input placeholder="Szukaj po sygnaturze, kliencie lub przedmiocie" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="lx-table"><table><thead><tr><th>Sygnatura</th><th>Przedmiot</th><th>Klient</th></tr></thead><tbody>{casesFiltered.map(c=><tr key={c.id}><td>{c.case_number||'—'}</td><td>{c.title}</td><td>{c.client_name||'—'}</td></tr>)}</tbody></table></div>{!casesFiltered.length&&<p className="lx-empty">Brak spraw pasujących do wyszukiwania.</p>}</section><CaseTaskArchive db={db} orgId={orgId} cases={data.cases} memberName={memberName} onError={setError}/></>}
+          {tab==='cases'&&<><section className="lx-card"><div className="lx-cardhead"><h2>Rejestr spraw</h2>{admin&&<button className="lx-btn primary" onClick={()=>setForm('case')}><Plus size={15}/> Dodaj sprawę</button>}</div><div className="lx-search"><Search size={17}/><input placeholder="Szukaj po sygnaturze, kliencie lub przedmiocie" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="lx-table"><table><thead><tr><th>Sygnatura</th><th>Przedmiot</th><th>Klient</th><th>Rodzaj sprawy</th></tr></thead><tbody>{casesFiltered.map(c=><tr key={c.id}><td>{c.case_number||'—'}</td><td>{c.title}</td><td>{c.client_name||'—'}</td><td><span className="lx-case-kind"><i style={{background:CASE_TYPES[c.case_type]?.color||CASE_TYPES.other.color}}/>{CASE_TYPES[c.case_type]?.label||CASE_TYPES.other.label}</span></td></tr>)}</tbody></table></div>{!casesFiltered.length&&<p className="lx-empty">Brak spraw pasujących do wyszukiwania.</p>}</section></>}
+          {tab==='files'&&<CaseFilesWorkspace db={db} orgId={orgId} cases={data.cases} admin={admin} memberName={memberName} onError={setError} onSuccess={setNotice} onReload={refresh}/>}
           {tab==='clients'&&<ClientsWorkspace
             db={db} orgId={orgId} records={data.clients} cases={data.cases}
             canManage={isMember} crmReady={data.crmReady} onReload={refresh}
