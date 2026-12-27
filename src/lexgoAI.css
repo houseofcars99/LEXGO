@@ -45,3 +45,63 @@
 .ai-editor-saved{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#27846d}
 @media(min-width:1050px){.ai-personal-workspace{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}}
 @media(max-width:600px){.ai-personal-workspace section{padding:15px}.ai-draft-editor>textarea{min-height:290px}}
+
+/* Research from ELI/SAOS and protected local text ingestion */
+.ai-importer,.ai-legal-research{border:1px solid #dfe7ef;background:#f8fbff;border-radius:12px;padding:17px;display:grid;gap:12px;min-width:0}
+.ai-importer{margin:8px 0}
+.ai-importer-head{display:flex;align-items:center;gap:8px;color:#234667;font-size:13px}
+.ai-importer p,.ai-legal-research p{color:#657b95;font-size:11px;line-height:1.55;margin:0}
+.ai-importer-drop{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;min-height:110px;border:1.5px dashed #9cb8dc;border-radius:11px;background:#fff;color:#2e5994;font-size:12px;cursor:pointer}
+.ai-importer-drop small{font-size:10px;color:#738ca9;font-weight:400}
+.ai-importer-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.ai-importer-drop:focus-within{outline:2px solid #5b86d5}
+.ai-importer-result{display:flex;align-items:start;gap:8px;border-top:1px solid #e8edf5;padding:7px 0;font-size:11px;color:#516581;overflow-wrap:anywhere}
+.ai-importer-result span{min-width:0}
+.ai-importer-result small{display:block;color:#a16a38;margin-top:3px;line-height:1.5}
+.ai-importer-note,.ai-legal-note{font-size:10px!important;color:#798ea6!important}
+.ai-legal-research{margin-top:20px;background:#f8fafc}
+.ai-legal-research h3{display:flex;align-items:center;gap:8px;color:#234667;margin:0;font-size:14px}
+.ai-legal-form{display:grid;gap:10px}
+.ai-legal-tabs{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.ai-legal-tabs button{border:1px solid #d7e3f2;background:#fff;border-radius:8px;padding:10px 6px;cursor:pointer;display:flex;gap:4px;justify-content:center;align-items:center;font-size:11px;color:#496584}
+.ai-legal-tabs button.selected{background:#e8f1ff;border-color:#94b1e2;color:#234e9e}
+.ai-legal-form label{display:grid;gap:5px;font-weight:650;font-size:11px;color:#556983}
+.ai-legal-form input,.ai-legal-form select{min-width:0;width:100%;border:1px solid #cfdce8;border-radius:7px;padding:10px;font-size:12px;box-sizing:border-box;background:#fff}
+.ai-legal-form label.ai-legal-check{display:flex;align-items:center;gap:7px;font-size:11px}
+.ai-legal-form label.ai-legal-check input{width:auto}
+.ai-legal-eli{display:grid;grid-template-columns:1.6fr .7fr .7fr;gap:7px}
+.ai-legal-results{display:grid;gap:9px}
+.ai-legal-result{display:grid;gap:7px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;padding:13px;overflow-wrap:anywhere}
+.ai-legal-result strong{font-size:12px;line-height:1.5}
+.ai-legal-result small{font-size:10px;color:#687b90}
+.ai-legal-source{display:flex;align-items:center;gap:6px;color:#27846d;font-size:10px}
+.ai-legal-result-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ai-legal-result-actions a,.ai-legal-verification a{display:inline-flex;align-items:center;gap:4px;color:#315cb9;font-size:11px;text-decoration:none}
+.ai-legal-verify{border-top:1px solid #e2eaf3;display:grid;gap:12px;padding-top:13px}
+.ai-legal-verification{display:flex;align-items:start;gap:8px;padding:10px;background:#fff;border-radius:8px;border:1px solid #e4e9f2;font-size:11px;line-height:1.5}
+.ai-legal-verification small{display:block;color:#677991}
+.ai-legal-verification a{margin-top:4px}
+.ai-legal-empty{color:#9a6b26!important}
+/* Rich text legal paper and reviewed style samples */
+.ai-draft-editor{align-content:start}
+.ai-editor-toolbar{display:flex;gap:5px;flex-wrap:wrap;border:1px solid #dee5ee;border-radius:9px;background:#f6f8fc;padding:8px}
+.ai-editor-toolbar button{width:33px;height:33px;display:grid;place-items:center;border:1px solid transparent;background:transparent;border-radius:6px;cursor:pointer;color:#344a67;font-weight:700}
+.ai-editor-toolbar button:hover,.ai-editor-toolbar button:focus-visible{background:#e2ebfa;border-color:#bdd0e9}
+.ai-draft-editor>.ai-rich-document{height:570px;overflow:auto;box-sizing:border-box;width:100%;resize:vertical;min-height:340px;padding:42px 45px;background:#fff;border:1px solid #d0dbe8;border-radius:5px;box-shadow:0 12px 30px #152b4610;color:#242b36;font-family:"Times New Roman",Georgia,serif;font-size:15px;line-height:1.65;outline:none}
+.ai-rich-document:focus{border-color:#688ed8;box-shadow:0 0 0 2px #688ed822,0 12px 30px #152b4610}
+.ai-rich-document p,.ai-rich-document div{margin:0 0 10px;color:inherit;font-family:inherit;font-size:inherit;line-height:inherit}
+.ai-rich-document h1{font-size:21px;font-weight:700}
+.ai-rich-document h2{font-size:18px;font-weight:700}
+.ai-rich-document h3{font-size:16px;font-weight:700}
+.ai-rich-document ol,.ai-rich-document ul{padding-left:30px}
+.ai-rich-document li{margin-bottom:5px}
+.ai-rich-document blockquote{margin-left:25px;border-left:3px solid #c7d7e9;padding-left:13px}
+.ai-approved-samples,.ai-learn-approved{display:grid;gap:10px;border-top:1px solid #e5eaf2;padding-top:14px}
+.ai-approved-samples h4,.ai-learn-approved h4{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:#29486c}
+.ai-approved-sample{background:#f8fafc;border:1px solid #e5eaf1;border-radius:8px;padding:12px;display:grid;gap:9px}
+.ai-approved-sample p{white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-approved-sample div{display:flex;gap:8px;flex-wrap:wrap}
+.ai-approved-sample .lx-btn{font-size:10px}
+.ai-learn-approved textarea{width:100%;min-height:85px;resize:vertical;box-sizing:border-box;border:1px solid #cbd9e7;border-radius:8px;padding:10px;font-size:12px;line-height:1.6}
+@media(min-width:1050px){.ai-personal-workspace{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}}
+@media(max-width:600px){.ai-draft-editor>.ai-rich-document{padding:18px 15px;min-height:280px}.ai-legal-eli{grid-template-columns:1fr 1fr}.ai-legal-eli label:first-child{grid-column:span 2}}
