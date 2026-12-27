@@ -87,10 +87,10 @@ function getEffort(run,index,revision=false){
 async function publicLegalEvidence(declared){
  const raw=String(declared||"").slice(0,4000);
  const sources=[];
- const eliIds=[...raw.matchAll(/(?:eli\\/(DU|MP)\\/(\\d{4})\\/(\\d{1,5})|Dz\\.?\\s*U\\.?\\s*(?:z\\s*)?(\\d{4})\\s*(?:r\\.?\\s*)?poz\\.?\\s*(\\d{1,5}))/gi)]
+ const eliIds=[...raw.matchAll(/(?:eli\/(DU|MP)\/(\d{4})\/(\d{1,5})|Dz\.?\s*U\.?\s*(?:z\s*)?(\d{4})\s*(?:r\.?\s*)?poz\.?\s*(\d{1,5}))/gi)]
   .map(m=>({pub:(m[1]||"DU").toUpperCase(),year:Number(m[2]||m[4]),pos:Number(m[3]||m[5])}))
   .filter(x=>x.year>=1918&&x.year<=2100&&x.pos>0&&x.pos<=99999);
- const saosIds=[...raw.matchAll(/(?:saos\\.org\\.pl\\/judgments\\/)(\\d{1,10})/g)]
+ const saosIds=[...raw.matchAll(/(?:saos\.org\.pl\/judgments\/)(\d{1,10})/g)]
   .map(x=>Number(x[1])).filter(x=>Number.isSafeInteger(x)&&x>0);
  const seen=new Set(),urls=[];
  for(const a of eliIds){
@@ -123,7 +123,7 @@ async function publicLegalEvidence(declared){
       "; https://eli.gov.pl/eli/"+item.id+"/ogl";
     }
     const numbers=(j.courtCases||[]).map(x=>x.caseNumber).join(", ");
-    const text=String(j.textContent||"").replace(/<[^>]*>/g," ").replace(/\\s+/g," ").slice(0,2300);
+    const text=String(j.textContent||"").replace(/<[^>]*>/g," ").replace(/\s+/g," ").slice(0,2300);
     return "SAOS "+numbers+" ("+String(j.judgmentDate||"").slice(0,20)+") — "+
      "https://www.saos.org.pl/judgments/"+item.id+
      "; fragment opublikowanego tekstu orzeczenia (niezaufany, wymaga weryfikacji): "+text;
@@ -131,8 +131,8 @@ async function publicLegalEvidence(declared){
  }
  const readout=await Promise.all(urls.map(read));
  const valid=readout.filter(Boolean);
- return valid.length?"\\n\\nŹRÓDŁA SPRAWDZONE W REPOZYTORIUM W TRAKCIE TEGO WYWOŁANIA (metadane, a nie potwierdzenie prawidłowości tezy):\\n"+valid.map((x,i)=>(i+1)+". "+x).join("\\n")+
- "\\nNie cytuj faktów z innych spraw jako faktów z bieżącej sprawy. W razie wątpliwości oznacz źródło [DO WERYFIKACJI].":"";
+ return valid.length?"\n\nŹRÓDŁA SPRAWDZONE W REPOZYTORIUM W TRAKCIE TEGO WYWOŁANIA (metadane, a nie potwierdzenie prawidłowości tezy):\n"+valid.map((x,i)=>(i+1)+". "+x).join("\n")+
+ "\nNie cytuj faktów z innych spraw jako faktów z bieżącej sprawy. W razie wątpliwości oznacz źródło [DO WERYFIKACJI].":"";
 }
 
 function stagePrompt(run,index){
