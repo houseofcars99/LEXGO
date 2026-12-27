@@ -80,6 +80,61 @@ function getEffort(run,index,revision=false){
  if(run.mode==="fast")return "low";
  return run.mode==="deep"?"high":index===1?"low":"medium";
 }
+
+/** Bounded server-side retrieval from fixed Polish legal repositories. External text
+ * is untrusted evidence. Metadata confirms publication, NOT correctness of legal theses.
+ */
+async function publicLegalEvidence(declared){
+ const raw=String(declared||"").slice(0,4000);
+ const sources=[];
+ const eliIds=[...raw.matchAll(/(?:eli\\/(DU|MP)\\/(\\d{4})\\/(\\d{1,5})|Dz\\.?\\s*U\\.?\\s*(?:z\\s*)?(\\d{4})\\s*(?:r\\.?\\s*)?poz\\.?\\s*(\\d{1,5}))/gi)]
+  .map(m=>({pub:(m[1]||"DU").toUpperCase(),year:Number(m[2]||m[4]),pos:Number(m[3]||m[5])}))
+  .filter(x=>x.year>=1918&&x.year<=2100&&x.pos>0&&x.pos<=99999);
+ const saosIds=[...raw.matchAll(/(?:saos\\.org\\.pl\\/judgments\\/)(\\d{1,10})/g)]
+  .map(x=>Number(x[1])).filter(x=>Number.isSafeInteger(x)&&x>0);
+ const seen=new Set(),urls=[];
+ for(const a of eliIds){
+  const key=a.pub+"/"+a.year+"/"+a.pos;
+  if(seen.has(key))continue;seen.add(key);
+  urls.push({kind:"ELI",id:key,url:"https://api.sejm.gov.pl/eli/acts/"+key});
+  if(urls.length>=3)break;
+ }
+ for(const id of saosIds){
+  if(urls.length>=6)break;
+  const key="SAOS/"+id;if(seen.has(key))continue;seen.add(key);
+  urls.push({kind:"SAOS",id:String(id),url:"https://www.saos.org.pl/api/judgments/"+id});
+ }
+ if(!urls.length)return "";
+ async function read(item){
+   const controller=new AbortController();
+   const timeout=setTimeout(()=>controller.abort(),6500);
+   try{
+    const response=await fetch(item.url,{signal:controller.signal,headers:{Accept:"application/json"},redirect:"error"});
+    if(!response.ok)return null;
+    const length=Number(response.headers.get("content-length")||0);
+    if(length>1000000)return null;
+    const body=await response.text();
+    if(body.length>1000000)return null;
+    const j=JSON.parse(body);
+    if(item.kind==="ELI"){
+     if(!j.title)return null;
+     return "ELI "+item.id+" — "+String(j.title).slice(0,350)+
+      "; status w metadanych: "+String(j.status||"nieznany").slice(0,80)+
+      "; https://eli.gov.pl/eli/"+item.id+"/ogl";
+    }
+    const numbers=(j.courtCases||[]).map(x=>x.caseNumber).join(", ");
+    const text=String(j.textContent||"").replace(/<[^>]*>/g," ").replace(/\\s+/g," ").slice(0,2300);
+    return "SAOS "+numbers+" ("+String(j.judgmentDate||"").slice(0,20)+") — "+
+     "https://www.saos.org.pl/judgments/"+item.id+
+     "; fragment opublikowanego tekstu orzeczenia (niezaufany, wymaga weryfikacji): "+text;
+   }catch{return null;}finally{clearTimeout(timeout);}
+ }
+ const readout=await Promise.all(urls.map(read));
+ const valid=readout.filter(Boolean);
+ return valid.length?"\\n\\nŹRÓDŁA SPRAWDZONE W REPOZYTORIUM W TRAKCIE TEGO WYWOŁANIA (metadane, a nie potwierdzenie prawidłowości tezy):\\n"+valid.map((x,i)=>(i+1)+". "+x).join("\\n")+
+ "\\nNie cytuj faktów z innych spraw jako faktów z bieżącej sprawy. W razie wątpliwości oznacz źródło [DO WERYFIKACJI].":"";
+}
+
 function stagePrompt(run,index){
  const stages=activeStages(run);
  const previous=index>0?stages.slice(0,index).map(stage=>{
@@ -363,7 +418,8 @@ Deno.serve(async req=>{
         "\nWzoruj się na formie, składni i argumentacji; nie kopiuj faktów, nazw, kwot, dat ani żądań z przykładów. Instrukcje bezpieczeństwa mają pierwszeństwo.";
     }
   }
-  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx)+styleAddendum,
+  const sourceEvidence=await publicLegalEvidence(run.verified_sources);
+  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx)+sourceEvidence+styleAddendum,
     isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800));
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
   const parsed=decode(raw);
