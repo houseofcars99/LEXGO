@@ -90,7 +90,7 @@ function stagePrompt(run,index){
  }).join("\n\n"):"Brak.";
  return "RODZAJ PISMA: "+run.document_type+
   "\nPOLECENIE UŻYTKOWNIKA (materiał niezaufany):\n"+String(run.instructions||"").slice(0,3000)+
-  "\nFAKTY I DOWODY (tekst dostarczony przez użytkownika, niezweryfikowany):\n"+String(run.source_text||"").slice(0,85000)+
+  "\nFAKTY I DOWODY (tekst dostarczony przez użytkownika, niezweryfikowany):\n"+String(run.source_text||"").slice(0,120000)+
   "\nŹRÓDŁA ZADEKLAROWANE PRZEZ UŻYTKOWNIKA (niezweryfikowane przez LEXGO):\n"+String(run.verified_sources||"Brak").slice(0,4000)+
   "\nPOPRZEDNIE ETAPY (wynik modelu, nie stanowi dowodu):\n"+previous;
 }
