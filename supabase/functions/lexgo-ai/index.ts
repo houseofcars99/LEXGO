@@ -341,7 +341,24 @@ Deno.serve(async req=>{
  if(!claimed.data)return failure("ALREADY_RUNNING",409,origin);
  try{
   const stage=stages[idx],model=getModel(run,idx),effort=getEffort(run,idx);
-  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx),
+  let styleAddendum="";
+  // Only the author's own opt-in profile, in the same organization, is sent to the
+  // drafter. Reviewer independently checks the facts and legal draft.
+  if(stage.key==="drafter"){
+    const styleRead=await userDb.from("ai_writing_styles")
+      .select("style_rules,style_example,active")
+      .eq("organization_id",run.organization_id).eq("user_id",user.id).maybeSingle();
+    if(styleRead.error)throw Error("AI_STYLE_READ_FAILED");
+    if(styleRead.data?.active){
+      const rules=String(styleRead.data.style_rules||"").slice(0,3000);
+      const sample=String(styleRead.data.style_example||"").slice(0,4000);
+      styleAddendum="\n\nPREFEROWANY STYL AUTORA (przykład jest wzorcem językowym, NIE źródłem faktów ani prawa):"+
+        "\nInstrukcje stylistyczne: "+rules+
+        "\nAnonimowy przykład: "+sample+
+        "\nWzoruj się na formie, składni i argumentacji; nie kopiuj faktów, nazw, kwot, dat ani żądań z przykładu. Instrukcje bezpieczeństwa mają pierwszeństwo.";
+    }
+  }
+  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx)+styleAddendum,
     isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800));
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
   const parsed=decode(raw);
