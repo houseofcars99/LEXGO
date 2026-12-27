@@ -14,15 +14,24 @@ export function safeHtml(input){
  host.querySelectorAll('*').forEach(el=>{
    const style=el.getAttribute('style')||'';
    const align=style.match(/(?:^|;)\s*text-align:\s*(left|right|center|justify)\s*(?:;|$)/i);
+   const htmlAlign=(el.getAttribute('align')||'').match(/^(left|right|center|justify)$/i);
    [...el.attributes].forEach(attr=>el.removeAttribute(attr.name));
-   if(align)el.style.textAlign=align[1].toLowerCase();
+   if(align||htmlAlign)el.style.textAlign=(align?.[1]||htmlAlign?.[1]).toLowerCase();
  });
  return host.innerHTML;
 }
 export function htmlToText(html){
  if(typeof document==='undefined')return String(html).replace(/<[^>]+>/g,' ');
  const root=document.createElement('div');root.innerHTML=safeHtml(html);
- return (root.innerText||root.textContent||'').replace(/\u00a0/g,' ').trim();
+ const blocks=new Set(['DIV','P','LI','H1','H2','H3','BLOCKQUOTE','UL','OL']);
+ function visit(node){
+   if(node.nodeType===3)return node.nodeValue||'';
+   if(node.nodeType!==1)return '';
+   if(node.nodeName==='BR')return '\n';
+   const inner=Array.from(node.childNodes).map(visit).join('');
+   return blocks.has(node.nodeName)?inner+'\n':inner;
+ }
+ return visit(root).replace(/\u00a0/g,' ').replace(/\n{3,}/g,'\n\n').trim();
 }
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 export function plainToHtml(text){
