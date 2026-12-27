@@ -176,6 +176,55 @@ async function storeUsage(admin,run,userId,stage,model,response,revisionId=null)
 }
 function resultCode(error){return /^[A-Z_]{3,48}$/.test(error?.message||"")?error.message:"AI_STAGE_FAILED";}
 
+/** Prepaid budget is RESERVED before touching OpenAI and SETTLED after a response.
+ * Reservations are locked per organization by SQL. No end-user RPC can credit wallets.
+ * For uncertain network outcomes, hold the reservation for operator reconciliation.
+ */
+async function meteredCall(admin,run,operation,model,effort,roleName,rule,prompt,maxTokens){
+ const tariff=PRICING[model];
+ if(!tariff)throw Error("AI_PRICING_UNAVAILABLE");
+ const bytes=new TextEncoder().encode(SYSTEM+"\nROLA: "+roleName+"\n"+rule+"\n"+prompt).length;
+ // Conservative upper envelope: byte length bounds normal text tokenization, plus
+ // 20k tokens allowance for protocol/formatting, 25% cushion and output ceiling.
+ const pessimisticInput=Math.ceil((bytes+20000)*1.25);
+ const reserveMicro=Math.ceil(pessimisticInput*tariff.input+maxTokens*tariff.output+1000);
+ if(!Number.isSafeInteger(reserveMicro)||reserveMicro<=0||reserveMicro>100000000)
+   throw Error("AI_BUDGET_CHECK_FAILED");
+ const reservationId=crypto.randomUUID();
+ const booked=await admin.rpc("ai_budget_reserve",{
+   p_org:run.organization_id,p_reservation:reservationId,
+   p_operation:operation,p_amount:reserveMicro
+ });
+ if(booked.error)throw Error("AI_BUDGET_CHECK_FAILED");
+ if(booked.data!==true)throw Error("AI_BUDGET_EXHAUSTED");
+ let providerReturned=false,settled=false;
+ try{
+   const response=await providerCall(model,effort,roleName,rule,prompt,maxTokens);
+   providerReturned=true;
+   const usage=usageInfo(response,model);
+   if(!usage.estimate_available)throw Error("AI_USAGE_UNVERIFIED");
+   const spentMicro=Math.ceil(Number(usage.estimated_cost_usd)*1000000);
+   const captured=await admin.rpc("ai_budget_capture",{p_reservation:reservationId,p_actual:spentMicro});
+   if(captured.error||captured.data!==true)throw Error("AI_BUDGET_SETTLE_FAILED");
+   settled=true;
+   return {response,usage};
+ }catch(err){
+   if(!settled){
+     const code=resultCode(err);
+     // A definite provider rejection occurred BEFORE any generation.
+     const definitelyUncharged=!providerReturned&&[
+       "AI_PROVIDER_AUTH","AI_MODEL_UNAVAILABLE","AI_PROVIDER_BAD_REQUEST",
+       "AI_INSUFFICIENT_QUOTA","AI_RATE_LIMIT"
+     ].includes(code);
+     const action=definitelyUncharged?"ai_budget_cancel":"ai_budget_mark_uncertain";
+     const reconciled=await admin.rpc(action,{p_reservation:reservationId});
+     if(reconciled.error)throw Error("AI_BUDGET_RECONCILIATION_REQUIRED");
+   }
+   throw err;
+ }
+}
+
+
 Deno.serve(async req=>{
  const origin=req.headers.get("Origin")||"";
  if(!ORIGINS.includes(origin))return failure("ORIGIN_FORBIDDEN",403,"null");
@@ -198,15 +247,29 @@ Deno.serve(async req=>{
  const identity=await userDb.auth.getUser(token);
  const user=identity.data?.user;
  if(identity.error||!user?.id)return failure("AUTH_REQUIRED",401,origin);
- if(body?.action==="status")return reply({
-   ok:true,configured:ENABLED,model:ENABLED?MODELS.standard:null,
-   workflow_version:2,
-   modes:{fast:V2_STAGES.fast.map(s=>({key:s.key,title:s.name})),
-          standard:V2_STAGES.standard.map(s=>({key:s.key,title:s.name})),
-          deep:V2_STAGES.deep.map(s=>({key:s.key,title:s.name}))},
-   models:ENABLED?{fast:MODELS.fast,standard:MODELS.standard,standardReviewer:MODELS.standardReviewer,deep:MODELS.deep,deepReviewer:MODELS.deepReviewer}:null,
-   privacy:"Alpha, wyłącznie fikcyjne kazusy. Brak live researchu. store:false nie gwarantuje Zero Data Retention."
- },200,origin);
+ if(body?.action==="status"){
+   const org=body.organization_id;
+   if(!uuid(org))return failure("BAD_REQUEST",400,origin);
+   const membership=await userDb.from("memberships").select("organization_id")
+     .eq("organization_id",org).eq("user_id",user.id).maybeSingle();
+   if(membership.error||!membership.data)return failure("NOT_FOUND_OR_FORBIDDEN",403,origin);
+   const wallet=await userDb.from("ai_budget_wallets")
+     .select("enabled,available_micro_usd,monthly_limit_micro_usd")
+     .eq("organization_id",org).maybeSingle();
+   if(wallet.error)return failure("AI_BUDGET_CHECK_FAILED",503,origin);
+   const budget=wallet.data||{enabled:false,available_micro_usd:0,monthly_limit_micro_usd:0};
+   return reply({
+     ok:true,configured:ENABLED,model:ENABLED?MODELS.standard:null,
+     budget:{enabled:Boolean(budget.enabled),available_micro_usd:Number(budget.available_micro_usd||0),
+             monthly_limit_micro_usd:Number(budget.monthly_limit_micro_usd||0)},
+     workflow_version:2,
+     modes:{fast:V2_STAGES.fast.map(s=>({key:s.key,title:s.name})),
+            standard:V2_STAGES.standard.map(s=>({key:s.key,title:s.name})),
+            deep:V2_STAGES.deep.map(s=>({key:s.key,title:s.name}))},
+     models:ENABLED?{fast:MODELS.fast,standard:MODELS.standard,standardReviewer:MODELS.standardReviewer,deep:MODELS.deep,deepReviewer:MODELS.deepReviewer}:null,
+     privacy:"Alpha, wyłącznie fikcyjne kazusy. Brak live researchu. store:false nie gwarantuje Zero Data Retention."
+   },200,origin);
+ }
  if(!["run-stage","revise"].includes(body?.action))return failure("BAD_ACTION",400,origin);
  if(!ENABLED)return failure("AI_NOT_CONFIGURED",503,origin);
  if(!uuid(body.id))return failure("INVALID_RUN_ID",400,origin);
@@ -241,7 +304,7 @@ Deno.serve(async req=>{
   const revisionId=ins.data.id;
   try{
    const model=getModel(run,0,true);
-   const answer=await providerCall(model,"low","Redaktor fragmentu",
+   const {response:answer}=await meteredCall(admin,run,"revision:"+revisionId,model,"low","Redaktor fragmentu",
     "Ulepsz wskazany fragment pisma, zachowując wskazane fakty i spójność z instrukcją użytkownika. Nie twórz nowego pisma.",revisionPrompt(run,excerpt,instruction),2300);
    const usage=await storeUsage(admin,run,user.id,"revision",model,answer,revisionId);
    const result=decode(answer);
@@ -278,7 +341,7 @@ Deno.serve(async req=>{
  if(!claimed.data)return failure("ALREADY_RUNNING",409,origin);
  try{
   const stage=stages[idx],model=getModel(run,idx),effort=getEffort(run,idx);
-  const raw=await providerCall(model,effort,stage.name,stage.rule,stagePrompt(run,idx),
+  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx),
     isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800));
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
   const parsed=decode(raw);
