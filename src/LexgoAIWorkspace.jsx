@@ -3,6 +3,8 @@ import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, R
 import {stagesFor,MODES,summaryUsage,patchDraft,draftExport} from './aiWorkflow.mjs';
 import './lexgoAI.css';
 import AiDraftEditor from './AiDraftEditor.jsx';
+import AiDocumentImporter from './AiDocumentImporter.jsx';
+import LegalResearchPanel from './LegalResearchPanel.jsx';
 
 const AGENTS=[
   {id:'analyst',label:'Analityk akt',icon:FileSearch,description:'Fakty, chronologia, dowody, sprzeczności'},
@@ -91,6 +93,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const [excerpt,setExcerpt]=useState('');
   const [editNote,setEditNote]=useState('');
   const [fetching,setFetching]=useState(false);
+  const [importNotice,setImportNotice]=useState('');
   const current=useMemo(()=>runs.find(r=>r.id===active),[runs,active]);
   const chosenCase=cases.find(c=>c.id===selectedCase);
   const stages=stagesFor(current);
@@ -264,8 +267,16 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           <div className="ai-modes">{MODES.map(m=><button type="button" className={"ai-mode "+(mode===m.id?"selected":"")} key={m.id} onClick={()=>setMode(m.id)}><b>{m.title}</b><small>{m.subtitle}</small></button>)}</div>
           <label>Cel i instrukcje<textarea rows={3} maxLength={3000} value={instructions} onChange={e=>setInstructions(e.target.value)}
             placeholder="Np. sporządź zażalenie na postanowienie o zabezpieczeniu, wskaż brak uprawdopodobnienia roszczenia…" required/></label>
-          <label>Stan faktyczny i materiał testowy<textarea rows={8} maxLength={20000} value={source} onChange={e=>setSource(e.target.value)}
-            placeholder="Wklej wyłącznie fikcyjne fakty, opis dowodów, chronologię, żądania drugiej strony i znane ograniczenia." required/></label>
+          <label>Stan faktyczny i materiał testowy<textarea rows={10} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
+            placeholder="Wklej fikcyjne fakty, opis dowodów i żądania albo wczytaj pozew i załączniki poniżej." required/></label>
+          <AiDocumentImporter existingLength={source.length} disabled={busy} onExtract={text=>{
+            const combined=[source.trim(),text.trim()].filter(Boolean).join('\n\n');
+            const trimmed=combined.slice(0,120000);
+            setSource(trimmed);
+            setImportNotice('Dodano treść plików do materiału. Sprawdź ją przed zatwierdzeniem projektu.'+
+              (combined.length>120000?' Przekroczono limit 120 000 znaków; końcówkę pominięto.':''));
+          }}/>
+          {importNotice&&<p className="ai-importer-note" role="status">{importNotice}</p>}
           <label>Podane źródła prawne (opcjonalnie; niezweryfikowane)<textarea rows={2} maxLength={4000} value={providedRefs} onChange={e=>setProvidedRefs(e.target.value)}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
           <label className="ai-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
@@ -274,6 +285,10 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
         </form>
+        <LegalResearchPanel db={db} orgId={orgId} run={current} onAddSource={reference=>{
+          setProvidedRefs(old=>old.includes(reference)?old:[old,reference].filter(Boolean).join('\n').slice(0,4000));
+          setMessage('Dodano źródło do pola materiału referencyjnego. Zweryfikuj samodzielnie jego treść i aktualność.');
+        }}/>
         <div className="ai-casebox"><h3><Save size={16}/> Opis sprawy do ponownego użycia</h3>
           <p>Ręcznie zatwierdzony materiał fikcyjny, przechowywany przy sprawie. Nie jest automatycznie wysyłany do AI.</p>
           {canManage?<>
