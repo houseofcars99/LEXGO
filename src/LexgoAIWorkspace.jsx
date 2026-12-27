@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useState} from 'react';
 import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save } from 'lucide-react';
 import {stagesFor,MODES,summaryUsage,patchDraft,draftExport} from './aiWorkflow.mjs';
 import './lexgoAI.css';
+import AiDraftEditor from './AiDraftEditor.jsx';
 
 const AGENTS=[
   {id:'analyst',label:'Analityk akt',icon:FileSearch,description:'Fakty, chronologia, dowody, sprzeczności'},
@@ -350,6 +351,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
         </>}
       </section>
     </div>
+    <AiDraftEditor db={db} orgId={orgId} userId={userId} run={current}/>
     <p className="ai-footnote">Zgodnie z zasadą human-in-the-loop żadna odpowiedź nie jest automatycznie podpisywana, publikowana ani wysyłana do sądu. DOCX, bezpośrednia analiza załączników i live research ELI/SAOS są kolejnymi etapami.</p>
   </div>;
 }
