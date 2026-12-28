@@ -22,9 +22,19 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
  async function lookup(e){
    e.preventDefault();setError('');setBusy(true);setResults([]);
    try{
-     const res=await legalRequest(db,{action:'search',organization_id:orgId,kind,
-       ...(kind==='saos'?{query:query.trim(),exact}:{year:Number(year),position:Number(position),publisher})});
-     setResults(res.items||[]);setCheckedAt(res.checkedAt||'');
+     if(kind==='index'){
+       const {data,error:e}=await db.rpc('legal_search_index',{p_query:query.trim(),p_max:30});
+       if(e)throw e;
+       setResults((data||[]).map(x=>({
+         kind:'index',id:x.id,source:x.source,title:x.title,identifier:x.identifier,
+         url:x.public_url,date:x.published_date,last_checked_at:x.last_checked_at
+       })));
+       setCheckedAt(new Date().toISOString());
+     }else{
+       const res=await legalRequest(db,{action:'search',organization_id:orgId,kind,
+         ...(kind==='saos'?{query:query.trim(),exact}:{year:Number(year),position:Number(position),publisher})});
+       setResults(res.items||[]);setCheckedAt(res.checkedAt||'');
+     }
    }catch(e){setError(e.message||'Wyszukiwanie nie powiodło się.');}
    finally{setBusy(false);}
  }
@@ -41,13 +51,17 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
  }
  return <section className="ai-legal-research">
   <h3><Scale size={18}/> Źródła prawa i orzecznictwa</h3>
-  <p>Wyszukiwanie w oficjalnym ELI (Kancelaria Sejmu) oraz SAOS. Wyniki są pobierane z rzeczywistych API, a nie wymyślane przez model. Potwierdzenie identyfikatora orzeczenia <b>nie potwierdza prawdziwości tezy prawnej</b>.</p>
+  <p>Wyszukiwanie w oficjalnym ELI i SAOS oraz we własnym, stopniowo gromadzonym indeksie publicznych metadanych. Wyszukanie źródła nie potwierdza prawdziwości przywoływanej tezy ani aktualnego brzmienia przepisu.</p>
   <form onSubmit={lookup} className="ai-legal-form">
    <div className="ai-legal-tabs">
      <button type="button" className={kind==='saos'?'selected':''} onClick={()=>{setKind('saos');setResults([])}}><Scale size={15}/> SAOS · orzecznictwo</button>
      <button type="button" className={kind==='eli'?'selected':''} onClick={()=>{setKind('eli');setResults([])}}><BookOpen size={15}/> ELI · akty prawne</button>
+     <button type="button" className={kind==='index'?'selected':''} onClick={()=>{setKind('index');setResults([])}}><Search size={15}/> Indeks LEXGO</button>
    </div>
-   {kind==='saos'?<>
+   {kind==='index'?<label>Przeszukaj zgromadzone źródła
+      <input value={query} onChange={e=>setQuery(e.target.value)} minLength={3} maxLength={150}
+        placeholder="np. postępowanie cywilne / odpowiedzialność odszkodowawcza" required/>
+    </label>:kind==='saos'?<>
      <label>Fraza lub pełna sygnatura
        <input value={query} onChange={e=>setQuery(e.target.value)} minLength={3} maxLength={150} placeholder="np. bezpodstawne wzbogacenie / III CZP 89/17" required/>
      </label>
@@ -61,9 +75,10 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
   </form>
   {!!results.length&&<div className="ai-legal-results">
    {results.map((r,i)=><div className="ai-legal-result" key={r.kind+'-'+r.id+'-'+i}>
-     <span className="ai-legal-source"><CheckCircle2 size={14}/> {r.source} · znaleziono metadane</span>
+     <span className="ai-legal-source"><CheckCircle2 size={14}/> {r.source} · {r.kind==='index'?'w indeksie — sprawdź aktualność':'odczytano metadane na żywo'}</span>
      <strong>{r.title}</strong>
      {r.status&&<small>Status w metadanych: {r.status}</small>}
+     {r.kind==='index'&&<small>Ostatnia aktualizacja rekordu: {r.last_checked_at?new Date(r.last_checked_at).toLocaleString('pl-PL'):'brak danych'}. Weryfikuj źródło przed cytowaniem.</small>}
      <div className="ai-legal-result-actions">
        <a href={r.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={14}/> Otwórz źródło</a>
        <button className="lx-btn" type="button" onClick={()=>onAddSource?.([r.identifier||r.title,r.url,'(sprawdzono metadane w '+r.source+')'].join(' · '))}><Plus size={14}/> Dodaj do źródeł pisma</button>
