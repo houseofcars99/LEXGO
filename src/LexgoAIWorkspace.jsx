@@ -26,6 +26,7 @@ const ISSUES={
   AUDIT_COVERAGE_INCOMPLETE:'Nie potwierdzono analizy wszystkich segmentów w partii. Ponowienie może wiązać się z dodatkowym kosztem.',
   AUDIT_BUSY:'Inna partia audytu jest jeszcze wykonywana. Poczekaj i wznów.',
   AI_AUDIT_PROGRESS_FAILED:'Nie udało się potwierdzić postępu audytu. Wznów po odświeżeniu.',
+  AI_PRIVATE_RUNTIME_REQUIRED:'Tryb prywatny: zewnętrzne modele AI są zablokowane. Oczekiwanie na model uruchamiany w infrastrukturze lexGO.',
   AI_NOT_CONFIGURED:'Zespół AI nie został jeszcze aktywowany po stronie serwera.',
   AI_BUDGET_EXHAUSTED:'Brak aktywnego budżetu AI lub wyczerpano miesięczny limit kancelarii. Skontaktuj się z administratorem lexGO w sprawie aktywacji/doładowania.',
   AI_BUDGET_CHECK_FAILED:'Nie udało się potwierdzić dostępności budżetu AI. Żaden agent nie został uruchomiony.',
@@ -202,7 +203,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     e.preventDefault();
     setError('');setMessage('');
     if(!chosenCase||!config.configured||!budgetReady||busy)return;
-    if(!consent){setError('Wymagana jest świadoma zgoda na przesłanie podanego materiału do zewnętrznego API.');return;}
+    if(!consent){setError('Wymagane potwierdzenie materiału testowego; zewnętrzne API jest zablokowane.');return;}
     if(instructions.trim().length<10){
       setError('Podaj instrukcję (min. 10 znaków).');return;
     }
@@ -309,12 +310,12 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   return <div className="ai-root">
     <div className="ai-hero">
       <div><span className="lx-overline">LEXGO LEGAL WRITER 2.0</span><h2>Analiza akt i przygotowanie pisma</h2>
-        <p>Automatyczny research ELI i SAOS. FAST: jeden agent · STANDARD i DEEP: Expert, Reviewer, Editor. Stare projekty pozostają dostępne.</p></div>
+        <p>Research z wewnętrznego indeksu lexGO. FAST: jeden agent · STANDARD i DEEP: Expert, Reviewer, Editor. Stare projekty pozostają dostępne.</p></div>
       <BrainCircuit size={33}/>
     </div>
     <div className="ai-warning"><AlertTriangle size={19}/>
-      <div><b>Wersja Alpha — wyłącznie fikcyjne kazusy.</b>
-        <div>Nie umieszczaj rzeczywistych, niezanonimizowanych akt ani danych klientów przed audytem poufności. Przekazywanie materiału do AI wymaga zgody użytkownika. ELI i SAOS udostępniają wyszukiwanie i sprawdzanie metadanych. Nie traktuj cytowań jako merytorycznie zweryfikowanych bez przeczytania źródła.</div>
+      <div><b>Tryb prywatny — zewnętrzne API AI zablokowane.</b>
+        <div>Nie uruchamiamy modelu zewnętrznego ani wyszukiwania w publicznych serwisach na podstawie treści sprawy. Indeks akt i zapisane opracowania pozostają w przypisanej organizacji. Analiza i redakcja AI będą dostępne po wdrożeniu i weryfikacji prywatnego środowiska modelu. Na razie nie wgrywaj rzeczywistych akt na test AI.</div>
       </div></div>
     <div className="ai-flow ai-flow-v2">
       <div className="ai-agent"><PenLine size={20}/><b>Legal Expert</b><small>Analiza prawna i przygotowanie projektu</small></div>
@@ -325,8 +326,8 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     <div className="ai-config">
       <div><b>LEXGO AI · dynamiczne modele</b><p>{config.loading?'Sprawdzanie dostępności…':config.configured?
       'Skonfigurowano. FAST: '+(config.models?.fast||'—')+' · STANDARD: '+(config.models?.standard||config.model)+' · DEEP: '+(config.models?.deep||'—'):
-      'Zewnętrzny model nie został jeszcze włączony w ustawieniach serwera.'}</p></div>
-      <span className={config.configured?'ai-dot good':'ai-dot'}>{config.configured?'Skonfigurowano':'Wymagana konfiguracja'}</span>
+      'Zewnętrzne modele są zablokowane. Prywatny model lexGO nie jest jeszcze dostępny.'}</p></div>
+      <span className={config.configured?'ai-dot good':'ai-dot'}>{config.configured?'Skonfigurowano':'Tryb prywatny'}</span>
     </div>
     <div className="ai-costline"><DollarSign size={17}/><div><b>Budżet kosztowy kancelarii: {budgetUSD(config.budget?.available_micro_usd)}</b>
       <small>Limit miesięczny: {budgetUSD(config.budget?.monthly_limit_micro_usd)} · {config.budget?.enabled?'Aktywny':'Nieaktywny'} · Wspólny dla zespołu. Każde wywołanie wymaga wcześniejszej rezerwacji na serwerze.</small>
@@ -362,13 +363,13 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
           <p>Jedno opracowanie: pełny audyt zaindeksowanych akt, research prawny, a następnie redakcja i kontrola zgodnie z wybranym trybem.</p>
           <label className="ai-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
-            <span>Potwierdzam, że materiał jest fikcyjny i świadomie wyrażam zgodę na jego przekazanie do zewnętrznego API w celu wygenerowania tego opracowania.</span></label>
+            <span>Potwierdzam, że materiał testowy jest fikcyjny. Przetwarzanie przez zewnętrzne API jest zablokowane.</span></label>
           <button className="lx-btn primary" disabled={busy||!config.configured||!budgetReady||!cases.length||!consent}>
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
         </form>
         <details><summary>Oddzielny audyt akt (opcjonalny)</summary><AiFullCaseAudit db={db} orgId={orgId} caseId={selectedCase}
-          budgetReady={budgetReady&&!busy} onBudgetChange={refreshBudget}/></details>
+          budgetReady={budgetReady&&config.configured&&!busy} onBudgetChange={refreshBudget}/></details>
         <LegalResearchPanel db={db} orgId={orgId} run={current} onAddSource={reference=>{
           setProvidedRefs(old=>old.includes(reference)?old:[old,reference].filter(Boolean).join('\n').slice(0,4000));
           setMessage('Dodano źródło do pola materiału referencyjnego. Zweryfikuj samodzielnie jego treść i aktualność.');

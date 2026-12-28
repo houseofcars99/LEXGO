@@ -179,7 +179,7 @@ export default function AiDraftEditor({db,orgId,userId,run}){
        </div>)}
        {!samples.length&&<p>Nie zapisano jeszcze zaakceptowanych fragmentów.</p>}
      </div>
-     <p className="ai-style-note">Wzorce pozostają prywatne dla Twojego konta. Przed zatwierdzeniem usuń dane identyfikujące; zapisane wzorce będą przesyłane do API dostawcy podczas kolejnych opracowań tylko przy aktywnym profilu.</p>
+     <p className="ai-style-note">Wzorce pozostają prywatne dla Twojego konta. Przed zatwierdzeniem usuń dane identyfikujące; zapisane wzorce nie są przesyłane do zewnętrznego API; generowanie nowych pism oczekuje na prywatny model lexGO.</p>
    </section>
    {canEdit&&run?.state==='complete'&&<section className="ai-draft-editor">
      <h3><Pencil size={18}/> Edytor pisma procesowego</h3>
@@ -223,3 +223,4 @@ export default function AiDraftEditor({db,orgId,userId,run}){
    {notice&&<p className="lx-success" role="status">{notice}</p>}
  </div>;
 }
+

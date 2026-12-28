@@ -7,7 +7,7 @@ async function legalRequest(db,body){
  return data;
 }
 export default function LegalResearchPanel({db,orgId,onAddSource,run}){
- const [kind,setKind]=useState('saos');
+ const [kind,setKind]=useState('index');
  const [query,setQuery]=useState('');
  const [exact,setExact]=useState(false);
  const [year,setYear]=useState('2023');
@@ -51,11 +51,11 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
  }
  return <section className="ai-legal-research">
   <h3><Scale size={18}/> Źródła prawa i orzecznictwa</h3>
-  <p>Wyszukiwanie w oficjalnym ELI i SAOS oraz we własnym, stopniowo gromadzonym indeksie publicznych metadanych. Wyszukanie źródła nie potwierdza prawdziwości przywoływanej tezy ani aktualnego brzmienia przepisu.</p>
+  <p>Wyszukiwanie wyłącznie w wewnętrznym indeksie publicznych metadanych lexGO. Zapytania ani fragmenty pism nie są przekazywane do ELI i SAOS. Wyszukanie źródła nie potwierdza prawdziwości przywoływanej tezy ani aktualnego brzmienia przepisu.</p>
   <form onSubmit={lookup} className="ai-legal-form">
    <div className="ai-legal-tabs">
-     <button type="button" className={kind==='saos'?'selected':''} onClick={()=>{setKind('saos');setResults([])}}><Scale size={15}/> SAOS · orzecznictwo</button>
-     <button type="button" className={kind==='eli'?'selected':''} onClick={()=>{setKind('eli');setResults([])}}><BookOpen size={15}/> ELI · akty prawne</button>
+     <button type="button" className={kind==='saos'?'selected':''} onClick={()=>{setKind('saos');setResults([])}}><Scale size={15}/> SAOS · lokalny indeks</button>
+     <button type="button" className={kind==='eli'?'selected':''} onClick={()=>{setKind('eli');setResults([])}}><BookOpen size={15}/> ELI · lokalny indeks</button>
      <button type="button" className={kind==='index'?'selected':''} onClick={()=>{setKind('index');setResults([])}}><Search size={15}/> Indeks LEXGO</button>
    </div>
    {kind==='index'?<label>Przeszukaj zgromadzone źródła
@@ -71,11 +71,11 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
      <label>Rok<input inputMode="numeric" value={year} onChange={e=>setYear(e.target.value)} required/></label>
      <label>Pozycja<input inputMode="numeric" value={position} onChange={e=>setPosition(e.target.value)} placeholder="np. 1524" required/></label>
    </div>}
-   <button type="submit" className="lx-btn" disabled={busy}><Search size={16}/> {busy?'Weryfikacja…':'Wyszukaj w źródle'}</button>
+   <button type="submit" className="lx-btn" disabled={busy}><Search size={16}/> {busy?'Weryfikacja…':'Wyszukaj w indeksie'}</button>
   </form>
   {!!results.length&&<div className="ai-legal-results">
    {results.map((r,i)=><div className="ai-legal-result" key={r.kind+'-'+r.id+'-'+i}>
-     <span className="ai-legal-source"><CheckCircle2 size={14}/> {r.source} · {r.kind==='index'?'w indeksie — sprawdź aktualność':'odczytano metadane na żywo'}</span>
+     <span className="ai-legal-source"><CheckCircle2 size={14}/> {r.source} · {r.kind==='index'?'w indeksie — sprawdź aktualność':'w indeksie — sprawdź aktualność'}</span>
      <strong>{r.title}</strong>
      {r.status&&<small>Status w metadanych: {r.status}</small>}
      {r.kind==='index'&&<small>Ostatnia aktualizacja rekordu: {r.last_checked_at?new Date(r.last_checked_at).toLocaleString('pl-PL'):'brak danych'}. Weryfikuj źródło przed cytowaniem.</small>}
@@ -87,11 +87,11 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
   </div>}
   {(!busy&&checkedAt&&results.length===0&&!verification.length)&&<p className="ai-legal-empty">Nie znaleziono wyników w tym źródle. Sprawdź zapis identyfikatora i zakres bazy.</p>}
   {run?.responses?.drafter?.content&&<div className="ai-legal-verify">
-    <button className="lx-btn" type="button" disabled={busy} onClick={verify}><ShieldCheck size={16}/> Sprawdź cytowania gotowego projektu w ELI i SAOS</button>
-    <p>Weryfikacja sprawdza oznaczenia Dz.U. i rozpoznane sygnatury. Nie zastępuje czytania orzeczeń i sprawdzenia aktualnego brzmienia przepisów.</p>
+    <button className="lx-btn" type="button" disabled={busy} onClick={verify}><ShieldCheck size={16}/> Sprawdź cytowania w wewnętrznym indeksie</button>
+    <p>Weryfikacja sprawdza oznaczenia Dz.U. i rozpoznane sygnatury wyłącznie w zgromadzonym indeksie. Nie zastępuje czytania orzeczeń i sprawdzenia aktualnego brzmienia przepisów.</p>
     {verification.map((v,i)=><div className="ai-legal-verification" key={i}>
       {v.status==='matched'?<CheckCircle2 size={16} color="#27846d"/>:<AlertTriangle size={16} color="#a86924"/>}
-      <span><b>{v.citation}</b> · {v.status==='matched'?'Potwierdzono identyfikator':v.status==='not_found'?'Nie znaleziono w źródle':'Nie udało się sprawdzić'}
+      <span><b>{v.citation}</b> · {v.status==='matched'?'Znaleziono identyfikator w indeksie':v.status==='not_found'?'Nie znaleziono w indeksie':'Nie udało się sprawdzić'}
         <small>{v.note}</small>
         {v.item?.url&&<a href={v.item.url} target="_blank" rel="noopener noreferrer">Otwórz zweryfikowane metadane <ExternalLink size={12}/></a>}
       </span>
@@ -102,3 +102,4 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
   <p className="ai-legal-note">Orzeczenia sądów administracyjnych: <a href="https://orzeczenia.nsa.gov.pl/" target="_blank" rel="noopener noreferrer">CBOSA – wyszukiwarka NSA/WSA</a>. Automatyczny import danych CBOSA nie jest w tym etapie uruchomiony; dane źródłowe należy sprawdzić bezpośrednio w bazie.</p>
  </section>;
 }
+

@@ -56,8 +56,8 @@ const MODELS={
 const URL=Deno.env.get("SUPABASE_URL")||"";
 const ANON=Deno.env.get("SUPABASE_ANON_KEY")||"";
 const SERVER=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
-const API=Deno.env.get("LEXGO_OPENAI_API_KEY")||"";
-const ENABLED=Deno.env.get("LEXGO_AI_ENABLE_EXTERNAL")==="true"&&Boolean(API);
+// Fail closed: no externally hosted inference is permitted, even with old secrets.
+const ENABLED=false;
 const ORIGINS=["https://lexgo-ecru-nu.vercel.app","http://localhost:5173"];
 const NOW=()=>new Date().toISOString();
 const uuid=(s)=>typeof s==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -253,31 +253,8 @@ function decode(r){
  };
 }
 async function providerCall(model,effort,roleName,rule,prompt,maxTokens){
- const ctrl=new AbortController();
- const timeout=setTimeout(()=>ctrl.abort(),85000);
- try{
-  const http=await fetch("https://api.openai.com/v1/responses",{
-   method:"POST",signal:ctrl.signal,
-   headers:{"Content-Type":"application/json",Authorization:"Bearer "+API},
-   body:JSON.stringify({
-    model,store:false,
-    instructions:SYSTEM+"\nROLA: "+roleName+"\n"+rule,
-    input:prompt,reasoning:{effort},max_output_tokens:maxTokens,text:{format:FORMAT}
-    // No external tools, no search, no OpenAI file search or stored state.
-   })
-  });
-  if(!http.ok){
-   let providerCode="";
-   try{const e=await http.json();providerCode=String(e?.error?.code||"").slice(0,80);}catch{}
-   if(http.status===429)return Promise.reject(Error(providerCode==="insufficient_quota"?"AI_INSUFFICIENT_QUOTA":"AI_RATE_LIMIT"));
-   if([401,403].includes(http.status))throw Error("AI_PROVIDER_AUTH");
-   if(http.status===404||providerCode==="model_not_found")throw Error("AI_MODEL_UNAVAILABLE");
-   if(http.status===400)throw Error("AI_PROVIDER_BAD_REQUEST");
-   throw Error("AI_PROVIDER_ERROR");
-  }
-  return await http.json();
- }catch(e){if(e?.name==="AbortError")throw Error("AI_TIMEOUT");throw e;}
- finally{clearTimeout(timeout);}
+ // No outbound inference adapter until a lexGO-controlled, isolated runtime exists.
+ throw Error("AI_PRIVATE_RUNTIME_REQUIRED");
 }
 async function storeUsage(admin,run,userId,stage,model,response,revisionId=null){
  const usage=usageInfo(response,model);
@@ -453,11 +430,11 @@ Deno.serve(async req=>{
             standard:V2_STAGES.standard.map(s=>({key:s.key,title:s.name})),
             deep:V2_STAGES.deep.map(s=>({key:s.key,title:s.name}))},
      models:ENABLED?{fast:MODELS.fast,standard:MODELS.standard,standardReviewer:MODELS.standardReviewer,deep:MODELS.deep,deepReviewer:MODELS.deepReviewer}:null,
-     privacy:"Alpha. Automatyczny research publicznych źródeł ELI i SAOS. store:false nie gwarantuje Zero Data Retention."
+     privacy_mode:"private_only",privacy:"Zewnętrzne przetwarzanie zablokowane. Oczekiwanie na prywatny model lexGO."
    },200,origin);
  }
  if(body?.action==="audit-next"){
-   if(!ENABLED)return failure("AI_NOT_CONFIGURED",503,origin);
+   if(!ENABLED)return failure("AI_PRIVATE_RUNTIME_REQUIRED",503,origin);
    if(!uuid(body.id))return failure("INVALID_AUDIT_ID",400,origin);
    const auditResult=await userDb.from("ai_case_audit_jobs")
      .select("id,organization_id,case_id,created_by,instruction,state,total_pages,draft_run_id")
@@ -467,7 +444,7 @@ Deno.serve(async req=>{
    return processAuditBatch(userDb,auditResult.data,user.id,origin);
  }
  if(!["run-stage","revise"].includes(body?.action))return failure("BAD_ACTION",400,origin);
- if(!ENABLED)return failure("AI_NOT_CONFIGURED",503,origin);
+ if(!ENABLED)return failure("AI_PRIVATE_RUNTIME_REQUIRED",503,origin);
  if(!uuid(body.id))return failure("INVALID_RUN_ID",400,origin);
 
  // Read first as caller, enforce per-case RLS. The service key is never used for authorization.
