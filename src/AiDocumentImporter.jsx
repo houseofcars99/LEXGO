@@ -16,7 +16,7 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
  const raw=new Uint8Array(await file.arrayBuffer());
  const task=pdfjs.getDocument({data:raw,useSystemFonts:true});
  const pdf=await task.promise;
- let ocrWorker=null,ocrPages=0,unreadable=0,lowConfidence=0;
+ let ocrWorker=null,ocrPages=0,unreadable=0,lowConfidence=0,ocrFailure=null;
  try{
   let batch=[];
   for(let page=1;page<=pdf.numPages;page++){
@@ -36,7 +36,8 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
     if(line.trim())lines.push(line.trim());
     let content=tidy(lines.join('\n')).trim();
     let ocrMethod='text',confidence=null;
-    if(content.length<80&&ocrEnabled){
+    if(content.length<80&&ocrEnabled&&!ocrFailure){
+     try{
      onProgress?.(page,pdf.numPages,'OCR: odczyt skanu '+page+'/'+pdf.numPages);
      if(!ocrWorker){
       const ocr=await import('tesseract.js');
@@ -56,6 +57,7 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
       if(recognized.length>content.length){content=recognized;ocrMethod='tesseract';ocrPages++;}
       if(confidence!==null&&confidence<65)lowConfidence++;
      }finally{canvas.width=0;canvas.height=0;}
+     }catch(e){ocrFailure=String(e?.message||e||'OCR niedostępny').slice(0,200);}
     }
     if(content.length<30){unreadable++;ocrMethod='unreadable';}
     if(content.length>240000)throw Error('Strona '+page+' jest wyjątkowo obszerna; wymaga podziału na części.');
@@ -70,6 +72,7 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
   if(ocrPages)warnings.push('Rozpoznano OCR '+ocrPages+' stron (polski i angielski); sprawdź nazwiska, kwoty i daty.');
   if(unreadable)warnings.push(unreadable+' stron nadal bez czytelnego tekstu — konieczna kontrola ręczna.');
   if(lowConfidence)warnings.push(lowConfidence+' stron OCR miało niską ocenę pewności odczytu.');
+  if(ocrFailure)warnings.push('OCR przerwano z powodu błędu: '+ocrFailure+'. Resztę tekstu zaindeksowano, skany wymagają kontroli.');
   if(!ocrEnabled)warnings.push('OCR wyłączony: skany bez tekstu mogą być nieczytelne.');
   return {pages:pdf.numPages,warnings};
  }finally{if(ocrWorker)await ocrWorker.terminate();await pdf.destroy();}
