@@ -68,18 +68,15 @@ if(type==='eli'){
  const year=int(b,new Date().getUTCFullYear(),1918,2100);
  const offset=int(c,0);
  const pages=int(d,10,1,100);
- for(let i=0;i<pages;i++){
-  const start=offset+i*100;
-  const url='https://api.sejm.gov.pl/eli/acts/search?publisher='+publisher+
-    '&year='+year+'&limit=100&offset='+start;
-  const payload=await get(url);
-  const items=Array.isArray(payload)?payload:(payload.items||[]);
-  const rows=items.map(eli).filter(Boolean);
-  await save(rows);written+=rows.length;
-  console.log(JSON.stringify({source:'ELI',year,publisher,offset:start,count:rows.length,nextOffset:start+items.length}));
-  if(items.length<100)break;
-  await sleep(350);
- }
+ // The Sejm API exposes a publisher/year list at /eli/acts/DU/2026.
+ // /eli/acts/search?publisher=... was not an official supported endpoint.
+ const payload=await get('https://api.sejm.gov.pl/eli/acts/'+publisher+'/'+year);
+ const items=Array.isArray(payload)?payload:(payload.items||[]);
+ const selected=items.slice(offset,offset+pages*100);
+ const rows=selected.map(eli).filter(Boolean);
+ await save(rows);written+=rows.length;
+ console.log(JSON.stringify({source:'ELI',year,publisher,totalAvailable:items.length,offset,
+    count:rows.length,nextOffset:offset+selected.length,finished:offset+selected.length>=items.length}));
 }else if(type==='saos'){
  const page=int(a,0),pages=int(b,10,1,100);
  for(let i=0;i<pages;i++){
