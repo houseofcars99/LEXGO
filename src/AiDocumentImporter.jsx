@@ -40,7 +40,7 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
      onProgress?.(page,pdf.numPages,'OCR: odczyt skanu '+page+'/'+pdf.numPages);
      if(!ocrWorker){
       const ocr=await import('tesseract.js');
-      ocrWorker=await ocr.createWorker('pol+eng',1,{});
+      ocrWorker=await ocr.createWorker(['pol','eng'],1,{});
      }
      const viewport=sheet.getViewport({scale:1.75});
      const canvas=document.createElement('canvas');
