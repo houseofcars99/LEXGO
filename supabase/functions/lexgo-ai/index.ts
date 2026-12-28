@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
-import {collectPublicLaw,evidencePrompt} from "./legalResearch.mjs";
+import {collectPublicLaw,evidencePrompt,citationWarnings} from "./legalResearch.mjs";
 
 /* LEXGO AI v2. Test data only. No raw case material in logs.
    IMPORTANT: results are proposals; this function DOES NOT verify Polish law or court judgments.
@@ -532,6 +532,7 @@ Deno.serve(async req=>{
     isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800));
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
   const parsed=decode(raw);
+  if(research)parsed.required_verification=[...new Set([...citationWarnings(parsed.content,research.records),...parsed.required_verification])].slice(0,60);
   const results={...(run.responses||{}),[stage.key]:{
     ...parsed,role:stage.key,model,usage,finished_at:NOW(),...(research?{public_sources:research.records,research_notes:research.notes}:{})
   }};
