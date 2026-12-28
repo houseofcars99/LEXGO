@@ -17,9 +17,9 @@ export function stageTimeoutMs(startedAt,now=Date.now()){
 // Long, indexed DEEP jobs write one independently complete section per request.
 // Progress is stored on the same organization-scoped draft row, not at the provider.
 const draftParts=[
- "Wstęp, oznaczenie dokumentu i stron, żądania/petitum (jeśli właściwe dla rodzaju pisma), istotne fakty i chronologia. W opinii zamiast petitum przedstaw problem i ustalenia.",
+ "Wstęp, oznaczenie dokumentu i stron, żądania/petitum (jeśli właściwe dla rodzaju pisma), wnioski dowodowe z tezami (jeśli właściwe dla rodzaju pisma); zwięzłe przedstawienie stanowiska. W opinii zamiast petitum przedstaw problem i ustalenia.",
  "Główna argumentacja i polemika merytoryczna: odnieś się do każdego istotnego roszczenia i jego podstawy, przesłanek, dowodów, zarzutów i kontrargumentów. Nie powtarzaj chronologii.",
- "Pozostałe zarzuty i kwestie procesowe, dowody z tezami (jeśli właściwe), wnioski końcowe, załączniki, podpis lub końcowe wnioski opinii. Uzupełnij pominięte kwestie, bez powtarzania wcześniejszych części."
+ "Pozostałe zarzuty i kwestie procesowe, brakujące wnioski dowodowe tylko jeżeli nie zawarto ich wcześniej, wnioski końcowe, załączniki, podpis lub końcowe wnioski opinii. Uzupełnij pominięte kwestie, bez powtarzania wcześniejszych części."
 ];
 const reviewParts=[
  "Kontrola merytoryczna całego projektu: twierdzenia, dowody, chronologia, kwoty, podstawy prawne, źródła, kontrargumenty i brakujące odpowiedzi na roszczenia. Wskaż konkretne poprawki.",
