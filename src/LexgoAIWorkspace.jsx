@@ -1,6 +1,6 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save, Archive, RotateCcw } from 'lucide-react';
-import {stagesFor,MODES,summaryUsage,patchDraft,draftExport,finalDraft} from './aiWorkflow.mjs';
+import {stagesFor,MODES,summaryUsage,patchDraft,draftExport,finalDraft,runIntegratedWorkflow} from './aiWorkflow.mjs';
 import './lexgoAI.css';
 import AiDraftEditor from './AiDraftEditor.jsx';
 import AiDocumentImporter from './AiDocumentImporter.jsx';
@@ -20,6 +20,12 @@ const TYPES=[
   ['wniosek','Wniosek'],['pismo_procesowe','Pismo procesowe'],['opinia','Opinia prawna']
 ];
 const ISSUES={
+  CASE_INDEX_INCOMPLETE:'Nie wszystkie dokumenty są poprawnie zaindeksowane. Uzupełnij indeks przed analizą.',
+  CASE_INDEX_CHANGED:'Akta zmieniły się od rozpoczęcia audytu. Utwórz nowe opracowanie, aby uniknąć użycia starych ustaleń.',
+  AI_FULL_AUDIT_CONTEXT_TOO_LARGE:'Raporty przekraczają pojemność jednego kontekstu. Zapisany audyt nie został utracony, lecz redakcja jest wstrzymana.',
+  AUDIT_COVERAGE_INCOMPLETE:'Nie potwierdzono analizy wszystkich segmentów w partii. Ponowienie może wiązać się z dodatkowym kosztem.',
+  AUDIT_BUSY:'Inna partia audytu jest jeszcze wykonywana. Poczekaj i wznów.',
+  AI_AUDIT_PROGRESS_FAILED:'Nie udało się potwierdzić postępu audytu. Wznów po odświeżeniu.',
   AI_NOT_CONFIGURED:'Zespół AI nie został jeszcze aktywowany po stronie serwera.',
   AI_BUDGET_EXHAUSTED:'Brak aktywnego budżetu AI lub wyczerpano miesięczny limit kancelarii. Skontaktuj się z administratorem lexGO w sprawie aktywacji/doładowania.',
   AI_BUDGET_CHECK_FAILED:'Nie udało się potwierdzić dostępności budżetu AI. Żaden agent nie został uruchomiony.',
@@ -99,6 +105,11 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const [fetching,setFetching]=useState(false);
   const [importNotice,setImportNotice]=useState('');
   const [indexedCount,setIndexedCount]=useState(0);
+  const [audit,setAudit]=useState(null);
+  const [flowRunning,setFlowRunning]=useState(false);
+  const flowContinue=useRef(false);
+  useEffect(()=>()=>{flowContinue.current=false;},[orgId,selectedCase]);
+
   const current=useMemo(()=>runs.find(r=>r.id===active),[runs,active]);
   const chosenCase=cases.find(c=>c.id===selectedCase);
   const stages=stagesFor(current);
@@ -137,7 +148,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setFetching(true);
     try{
       const res=await db.from('ai_draft_runs').select(
-        'id,organization_id,case_id,created_by,document_type,instructions,mode,workflow_version,created_at,state,next_stage,active_stage,responses,last_error_code'
+        'id,organization_id,case_id,created_by,document_type,instructions,mode,workflow_version,full_case_audit,created_at,state,next_stage,active_stage,responses,last_error_code'
       ).eq('organization_id',orgId).eq('case_id',selectedCase).is('archived_at',null)
         .order('created_at',{ascending:false}).limit(50);
       if(res.error)throw res.error;
@@ -176,6 +187,17 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     return()=>{valid=false};
   },[orgId,selectedCase]);
   useEffect(()=>{setApproved([]);setExcerpt('');setEditNote('');refreshRevisions(active);},[active]);
+  async function reloadAudit(runId){
+    if(!runId)return;
+    const job=await db.from('ai_case_audit_jobs').select('id,state,total_pages').eq('draft_run_id',runId).maybeSingle();
+    if(job.error||!job.data)return;
+    const [done,batches]=await Promise.all([
+      db.from('ai_case_audit_entries').select('job_id',{count:'exact',head:true}).eq('job_id',job.data.id).eq('status','complete'),
+      db.from('ai_case_audit_batches').select('estimated_cost_usd').eq('job_id',job.data.id)
+    ]);
+    if(!done.error&&!batches.error)setAudit({runId,id:job.data.id,total:job.data.total_pages,done:done.count||0,complete:job.data.state==='complete',cost:(batches.data||[]).reduce((n,b)=>n+Number(b.estimated_cost_usd||0),0)});
+  }
+  useEffect(()=>{setAudit(null);if(active)reloadAudit(active);},[active]);
   async function start(e){
     e.preventDefault();
     setError('');setMessage('');
@@ -189,17 +211,17 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setBusy(true);
     try{
       const sourceContent=source.trim().length>=30?source.trim():
-        [source.trim(),indexedCount>0?'W sprawie znajdują się zaindeksowane dokumenty. Wyszukaj fragmenty adekwatne do instrukcji.':'Brak dodatkowego materiału faktycznego. Nie wymyślaj faktów; opracuj zagadnienie z polecenia.'].filter(Boolean).join('\n');
+        [source.trim(),indexedCount>0?'W sprawie znajdują się zaindeksowane dokumenty. Przeanalizuj wszystkie strony akt w partiach przed redakcją.':'Brak dodatkowego materiału faktycznego. Nie wymyślaj faktów; opracuj zagadnienie z polecenia.'].filter(Boolean).join('\n');
       const res=await db.from('ai_draft_runs').insert({
         organization_id:orgId,case_id:selectedCase,created_by:userId,
-        workflow_version:3,mode,document_type:kind,instructions:datedInstructions,source_text:sourceContent,
+        workflow_version:3,full_case_audit:true,mode,document_type:kind,instructions:datedInstructions,source_text:sourceContent,
         verified_sources:providedRefs.trim(),external_processing_consent:true
       }).select('id').single();
       if(res.error)throw res.error;
       await reload();
       setActive(res.data.id);
       setDetail('drafter');
-      setMessage('Nowe opracowanie zapisane. Uruchom Legal Expert.');
+      setMessage('Nowe opracowanie zapisane. Uruchom analizę i przygotowanie pisma.');
     }catch(e){setError(e.message||'Nie udało się utworzyć opracowania.');}
     finally{setBusy(false);}
   }
@@ -208,12 +230,33 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setError('');setMessage('');setBusy(true);
     const idx=current.next_stage;
     try{
+      if(current.full_case_audit){
+        flowContinue.current=true;setFlowRunning(true);
+        const result=await runIntegratedWorkflow({
+          invokeNext:()=>invoke(db,{action:'run-stage',id:current.id}),
+          shouldContinue:()=>flowContinue.current,
+          onStep:async response=>{
+            if(response.phase==='audit'){
+              if(response.audit){setAudit({...response.audit,runId:current.id});setMessage('Audyt akt: '+response.audit.done+'/'+response.audit.total+' segmentów. Koszt zapisanych partii: '+money(response.audit.cost));}
+            }else{
+              setDetail(response.stage||'drafter');
+              setMessage('Zakończono etap: '+(stages.find(s=>s.id===response.stage)?.label||response.stage)+'.');
+              await reload();await refreshUsage();
+            }
+            await refreshBudget();
+          }
+        });
+        setMessage(result.state==='complete'?'Analiza i przygotowanie pisma zakończone. Sprawdź projekt i źródła.':'Praca wstrzymana. Wznów to opracowanie od zapisanego etapu.');
+        await reloadAudit(current.id);
+        await reload();await refreshUsage();await refreshBudget();
+        return;
+      }
       const response=await invoke(db,{action:'run-stage',id:current.id});
       await reload();await refreshUsage();await refreshBudget();
       setDetail(stages[idx]?.id||'drafter');
       setMessage(names(idx,current)+' zakończył pracę. Szacunkowy koszt etapu: '+money(response.usage?.estimated_cost_usd)+'.');
     }catch(e){setError(e.message||'Nie udało się uruchomić agenta.');await reload();await refreshUsage();await refreshBudget();}
-    finally{setBusy(false);}
+    finally{flowContinue.current=false;setFlowRunning(false);setBusy(false);}
   }
   async function setArchived(id,archive){
     if(!id||busy)return;
@@ -265,7 +308,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   }
   return <div className="ai-root">
     <div className="ai-hero">
-      <div><span className="lx-overline">LEXGO LEGAL WRITER 2.0</span><h2>Dwa agenty. Trzy tryby. Kontrola kosztów.</h2>
+      <div><span className="lx-overline">LEXGO LEGAL WRITER 2.0</span><h2>Analiza akt i przygotowanie pisma</h2>
         <p>Automatyczny research ELI i SAOS. FAST: jeden agent · STANDARD i DEEP: Expert, Reviewer, Editor. Stare projekty pozostają dostępne.</p></div>
       <BrainCircuit size={33}/>
     </div>
@@ -294,7 +337,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       <section className="ai-panel">
         <h3>Nowe opracowanie</h3>
         <form className="ai-form" onSubmit={start}>
-          <label>Sprawa<select value={selectedCase} onChange={e=>{setSelectedCase(e.target.value);setDetail('drafter');}} required>
+          <label>Sprawa<select value={selectedCase} disabled={busy} onChange={e=>{setSelectedCase(e.target.value);setDetail('drafter');}} required>
             {!cases.length&&<option value="">Brak przydzielonych spraw</option>}
             {cases.map(c=><option key={c.id} value={c.id}>{c.case_number||c.title} · {c.title}</option>)}
           </select></label>
@@ -312,19 +355,20 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               const result=await db.from('ai_case_source_documents').select('id',{count:'exact',head:true})
                 .eq('organization_id',orgId).eq('case_id',selectedCase).eq('state','ready');
               setIndexedCount(result.count||0);
-              setImportNotice('Indeks akt został zaktualizowany. Agent wyszuka odpowiednie strony do opracowania.');
+              setImportNotice('Indeks akt zaktualizowany. Nowe opracowanie obejmie pełny audyt wszystkich stron.');
             }}/>
           {importNotice&&<p className="ai-importer-note" role="status">{importNotice}</p>}
           <label>Dodatkowe źródła prawne (opcjonalne; research automatyczny)<textarea rows={2} maxLength={4000} value={providedRefs} onChange={e=>setProvidedRefs(e.target.value)}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
+          <p>Jedno opracowanie: pełny audyt zaindeksowanych akt, research prawny, a następnie redakcja i kontrola zgodnie z wybranym trybem.</p>
           <label className="ai-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
             <span>Potwierdzam, że materiał jest fikcyjny i świadomie wyrażam zgodę na jego przekazanie do zewnętrznego API w celu wygenerowania tego opracowania.</span></label>
           <button className="lx-btn primary" disabled={busy||!config.configured||!budgetReady||!cases.length||!consent}>
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
         </form>
-        <AiFullCaseAudit db={db} orgId={orgId} caseId={selectedCase}
-          budgetReady={budgetReady} onBudgetChange={refreshBudget}/>
+        <details><summary>Oddzielny audyt akt (opcjonalny)</summary><AiFullCaseAudit db={db} orgId={orgId} caseId={selectedCase}
+          budgetReady={budgetReady&&!busy} onBudgetChange={refreshBudget}/></details>
         <LegalResearchPanel db={db} orgId={orgId} run={current} onAddSource={reference=>{
           setProvidedRefs(old=>old.includes(reference)?old:[old,reference].filter(Boolean).join('\n').slice(0,4000));
           setMessage('Dodano źródło do pola materiału referencyjnego. Zweryfikuj samodzielnie jego treść i aktualność.');
@@ -344,7 +388,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
         {!!error&&<p className="lx-error" role="alert">{error}</p>}
         {!!message&&<p className="lx-success" role="status">{message}</p>}
         {!!runs.length&&<label className="ai-run-label">Zapisane opracowania
-          <select value={active} onChange={e=>{setActive(e.target.value);setDetail('drafter');}}>
+          <select value={active} disabled={busy} onChange={e=>{setActive(e.target.value);setDetail('drafter');}}>
             {runs.map(r=><option key={r.id} value={r.id}>{Number(r.workflow_version||1)===1?'LEGACY · ':((r.mode||'standard').toUpperCase()+' · ')}{TYPES.find(t=>t[0]===r.document_type)?.[1]||r.document_type} · {new Date(r.created_at).toLocaleString('pl-PL')}</option>)}
           </select></label>}
         <div className="ai-export">
@@ -362,6 +406,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
         {!current?<div className="ai-empty">Nie ma jeszcze opracowania w tej sprawie. Wypełnij formularz po lewej stronie.</div>:<>
           <div className="ai-runstate"><span>{current.state==='complete'?'Etapy ukończone ('+stages.length+'/'+stages.length+')':'Etap '+Math.min(nextIdx+1,stages.length)+'/'+stages.length}</span>
             <b>{current.state==='running'?'W trakcie':current.state==='error'?'Błąd etapu':current.state==='complete'?'Projekt do akceptacji':'Gotowy do uruchomienia'}</b></div>
+          {current.full_case_audit&&<div className="ai-costline"><FileSearch size={17}/><div><b>Pełny audyt akt {audit?.runId===current.id?('· '+audit.done+'/'+audit.total+' segmentów'):''}</b><small>{audit?.runId===current.id?(audit.complete?'Zakończony — raporty wykorzystane przy redakcji.':'Wznawialny audyt wszystkich segmentów.'): 'Jeżeli sprawa zawiera zaindeksowane dokumenty, audyt poprzedzi redakcję.'}</small>{audit?.runId===current.id&&<small>Koszt zapisanych partii: {money(audit.cost)}</small>}</div></div>}
           <div className="ai-agentlist">{stages.map((a,i)=>{
             const finished=!!stageResults[a.id];
             return <button className={'ai-step '+(detail===a.id?'selected':'')} key={a.id}
@@ -372,8 +417,9 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           })}</div>
           {current.state!=='complete'&&<button className="lx-btn primary ai-runbutton" disabled={busy||!config.configured||!budgetReady||current.state==='running'} onClick={next}>
             {busy?<LoaderCircle size={17}/>:<BrainCircuit size={17}/>}
-            {busy?'Agent pracuje…':current.state==='error'?'Ponów: '+names(nextIdx,current):'Uruchom: '+names(nextIdx,current)}
+            {busy?'Praca w toku…':current.full_case_audit?(audit?.runId===current.id||nextIdx>0?'Wznów analizę i przygotowanie pisma':'Uruchom analizę i przygotowanie pisma'):current.state==='error'?'Ponów: '+names(nextIdx,current):'Uruchom: '+names(nextIdx,current)}
           </button>}
+          {flowRunning&&<button type="button" className="lx-btn" onClick={()=>{flowContinue.current=false;setMessage("Zatrzymanie po zakończeniu bieżącego wywołania…");}}>Wstrzymaj po obecnym etapie</button>}
           {current.last_error_code&&<p className="lx-error">{ISSUES[current.last_error_code]||current.last_error_code}</p>}
           <div className="ai-output">
             <h3>{stages.find(a=>a.id===detail)?.label||'Wynik'}</h3>
@@ -414,7 +460,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             </>:<p className="ai-empty">Agent nie został jeszcze uruchomiony.</p>}
           </div>
           <div className="ai-costbox">
-            <b>Zużycie opracowania: {money(thisRunUsage.usd)}</b>
+            <b>Zużycie opracowania: {money(thisRunUsage.usd+(audit?.runId===current.id?audit.cost:0))}</b>
             <small>{plNum(thisRunUsage.input)} tokenów wejścia · {plNum(thisRunUsage.cached)} cache · {plNum(thisRunUsage.output)} wyjścia ({plNum(thisRunUsage.reasoning)} rozumowania).</small>
             {usage.filter(u=>u.run_id===current.id).map(u=><div className="ai-costrow" key={u.id}><span>{u.stage_key} · {u.model}</span><b>{money(u.estimated_cost_usd)}</b></div>)}
             <small>Szacunkowe koszty standardowego API, nie faktura. Wywołania sprzed aktualizacji nie mają pomiaru.</small>

@@ -69,3 +69,17 @@ export function draftExport(run,revisions=[]){
  }
  return text;
 }
+
+
+// Each request completes and persists exactly one batch/stage. A pause never
+// cancels an already metered request; resumption asks the server for the next step.
+export async function runIntegratedWorkflow({invokeNext,onStep=()=>{},shouldContinue=()=>true,maxSteps=60}){
+ for(let i=0;i<maxSteps;i++){
+  if(!shouldContinue())return {state:'paused',steps:i};
+  const result=await invokeNext();
+  if(!result?.ok||!['audit','draft'].includes(result.phase))throw Error('AI_INVALID_WORKFLOW_RESPONSE');
+  await onStep(result);
+  if(result.phase==='draft'&&result.state==='complete')return {state:'complete',steps:i+1};
+ }
+ return {state:'paused',steps:maxSteps};
+}

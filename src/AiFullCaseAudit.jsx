@@ -34,7 +34,7 @@ export default function AiFullCaseAudit({db,orgId,caseId,budgetReady,onBudgetCha
   continueRef.current=false;setJobs([]);setActive('');setReports([]);setEntriesDone(0);
   if(!db||!orgId||!caseId)return()=>{live=false};
   db.from('ai_case_audit_jobs').select('id,instruction,state,total_pages,created_at')
-   .eq('organization_id',orgId).eq('case_id',caseId)
+   .eq('organization_id',orgId).eq('case_id',caseId).is('draft_run_id',null)
    .order('created_at',{ascending:false}).limit(12)
    .then(({data,error:e})=>{
      if(!live)return;
@@ -61,7 +61,7 @@ export default function AiFullCaseAudit({db,orgId,caseId,budgetReady,onBudgetCha
   if(!jobId)return;
   const [list,done,found]=await Promise.all([
    db.from('ai_case_audit_jobs').select('id,instruction,state,total_pages,created_at')
-    .eq('organization_id',orgId).eq('case_id',caseId)
+    .eq('organization_id',orgId).eq('case_id',caseId).is('draft_run_id',null)
     .order('created_at',{ascending:false}).limit(12),
    db.from('ai_case_audit_entries').select('job_id',{head:true,count:'exact'}).eq('job_id',jobId).eq('status','complete'),
    db.from('ai_case_audit_batches').select('id,report,page_refs,model,estimated_cost_usd,created_at')

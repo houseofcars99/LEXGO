@@ -52,3 +52,24 @@ test('editor output is the final export base, original remains available',()=>{
  assert.match(draftExport(run),/Wersja po recenzji/);assert.match(draftExport(run),/Potwierdź datę/);
  assert.equal(run.responses.drafter.content,'Pierwotna wersja');
 });
+
+
+test('integrated workflow completes audit then all drafting stages without another task',async()=>{
+ const {runIntegratedWorkflow}=await import('../src/aiWorkflow.mjs');
+ const steps=[{ok:true,phase:'audit',complete:false},{ok:true,phase:'audit',complete:true},{ok:true,phase:'draft',state:'draft',stage:'drafter'},{ok:true,phase:'draft',state:'draft',stage:'reviewer'},{ok:true,phase:'draft',state:'complete',stage:'editor'}];
+ const seen=[];
+ const r=await runIntegratedWorkflow({invokeNext:async()=>steps.shift(),onStep:r=>seen.push(r.phase)});
+ assert.equal(r.state,'complete');assert.equal(r.steps,5);assert.deepEqual(seen,['audit','audit','draft','draft','draft']);
+});
+test('integrated workflow pauses without another paid request',async()=>{
+ const {runIntegratedWorkflow}=await import('../src/aiWorkflow.mjs');
+ let calls=0;
+ const r=await runIntegratedWorkflow({invokeNext:async()=>{calls++;return {ok:true,phase:'audit'}},shouldContinue:()=>calls===0});
+ assert.equal(r.state,'paused');assert.equal(calls,1);
+});
+test('integrated workflow stops on a server error',async()=>{
+ const {runIntegratedWorkflow}=await import('../src/aiWorkflow.mjs');
+ let calls=0;
+ await assert.rejects(runIntegratedWorkflow({invokeNext:async()=>{calls++;throw Error('AI_BUDGET_EXHAUSTED')}}),/AI_BUDGET_EXHAUSTED/);
+ assert.equal(calls,1);
+});
