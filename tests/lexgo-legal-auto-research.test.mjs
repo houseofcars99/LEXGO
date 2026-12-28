@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publicPlan,choosePublication,articleExcerpts,collectPublicLaw,evidencePrompt,citationWarnings} from '../supabase/functions/lexgo-ai/legalResearch.mjs';
+import {publicPlan,choosePublication,articleExcerpts,collectPublicLaw,evidencePrompt,citationWarnings,articleCitations,normalizeArticle,pdfPageText,rankJudgmentCandidates,judgmentPassages} from '../supabase/functions/lexgo-ai/legalResearch.mjs';
 test('public plan detects civil law, sources and articles; no private data search',()=>{
  const p=publicPlan({instructions:'Czym różni się odpowiedzialność kontraktowa od deliktowej? Jan Kowalski PESEL 12345678901',source_text:'tajne dane',responses:{}});
  assert.deepEqual(p.titles,['Kodeks cywilny']);assert.ok(p.articles.includes('442^1'));assert.ok(p.phrases.includes('odpowiedzialność kontraktowa deliktowa'));
@@ -25,7 +25,46 @@ test('mocked ELI metadata/HTML verified; SAOS failure explicit; no fake referenc
 });
 
 test('unmatched model citations are flagged after generation',()=>{
- const rs=[{kind:'ELI',id:'DU/2026/795',level:'text',excerpts:[{article:'118'}]}];
+ const rs=[{kind:'ELI',id:'DU/2026/795',title:'Kodeks cywilny',level:'text',excerpts:[{article:'118'}]}];
  const out=citationWarnings('Art. 118 k.c. i art. 999 k.c. oraz III CZP 123/26; Dz.U. 2025 poz. 555',rs);
  assert.match(out.join(' '),/999/);assert.match(out.join(' '),/III CZP 123\/26/);assert.match(out.join(' '),/DU\/2025\/555/);assert.doesNotMatch(out.join(' '),/art\. 118/);
+});
+
+test('superscript formats, grouped citations and distinct flat number',()=>{
+ for(const t of ['442¹','442^1','442^{1}','442[1]','442(1)','442<sup>1</sup>','442&#185;','442 1'])assert.equal(normalizeArticle(t),'442^1');
+ assert.equal(normalizeArticle('4421'),'4421');
+ assert.deepEqual(articleCitations('art.118, 120 i 442¹ k.c.').map(x=>[x.article,x.title]),[['118','Kodeks cywilny'],['120','Kodeks cywilny'],['442^1','Kodeks cywilny']]);
+ assert.equal(articleCitations('art. 730¹ § 1 k.p.c.')[0].title,'Kodeks postępowania cywilnego');
+ assert.deepEqual(articleCitations('art. 471–473 k.c.').map(x=>x.article),['471','472','473']);
+});
+test('PDF glyph geometry and split articles, HTML superscripts',()=>{
+ const glyph=(str,x,y,size,width)=>({str,transform:[size,0,0,size,x,y],width});
+ const t=pdfPageText([glyph('Art. 442',0,10,11,45),glyph('1',45,15,7,3),glyph('.',48,10,11,3),glyph('Treść A.',52,10,11,30),glyph('Art. 443.',0,0,11,45)]);
+ assert.match(t,/442\^1/);
+ const ex=articleExcerpts('Art. 442 1 . Treść. Art. 443. Druga. Art. 730<sup>1</sup>. Trzecia. Art. 731. Koniec.',['442^1','730^1']);
+ assert.deepEqual(ex.map(x=>x.article),['442^1','730^1']);assert.doesNotMatch(ex[0].text,/Druga/);
+});
+test('article numbers in different acts are not conflated',()=>{
+ const r=[{kind:'ELI',id:'DU/2026/795',title:'Kodeks cywilny',level:'text',excerpts:[{article:'730^1'}]}];
+ assert.match(citationWarnings('art. 730¹ k.p.c.',r).join(' '),/730\^1/);
+});
+test('SAOS ranking prefers relevant text and extracts reasoning beyond header',()=>{
+ const plan=publicPlan({instructions:'Odpowiedzialność kontraktowa i deliktowa'});
+ const relevant='Odpowiedzialność kontraktowa oraz deliktowa, zbieg podstaw z art. 443 k.c. i art. 471 k.c. wymaga oceny przesłanek.';
+ const items=[{id:1,judgmentDate:'2025-01-01',textContent:'Sprawa o rozwód'},{id:2,judgmentDate:'2018-01-01',textContent:relevant}];
+ assert.equal(rankJudgmentCandidates(items,plan)[0].id,2);
+ const out=judgmentPassages('<p>'+'Nagłówek. '.repeat(700)+'</p><p>'+relevant+'</p>',plan);
+ assert.ok(out.score>0);assert.match(out.excerpts[0].text,/art\. 443/);assert.doesNotMatch(out.excerpts[0].text,/Nagłówek/);
+});
+test('ELI amendment list is flagged without promising merged law',async()=>{
+ const original=globalThis.fetch;
+ globalThis.fetch=async url=>{
+  if(String(url).includes('saos.org'))return Response.json({items:[]});
+  if(String(url).endsWith('/text.html'))return new Response('Art. 442<sup>1</sup>. Treść. Art. 443. Następny.');
+  if(String(url).endsWith('/1964/93'))return Response.json({references:{'Nowelizacje po tekście jednolitym':[{id:'DU/2026/999'}]}});
+  return Response.json({title:'Kodeks cywilny',publisher:'DU',year:2026,pos:795,textHTML:true,references:{'Tekst jednolity dla aktu':[{id:'DU/1964/93'}]}});
+ };
+ const db={from:()=>({select(){return this},eq(){return this},ilike(){return this},order(){return this},async limit(){return {data:[]}}})};
+ try{const res=await collectPublicLaw(db,{instructions:'art. 442¹ k.c. Dz.U. 2026 poz. 795'});assert.equal(res.records[0].excerpts[0].article,'442^1');assert.equal(res.records[0].amendmentStatus,'listed');assert.equal(res.records[0].amendments[0].id,'DU/2026/999');assert.match(res.records[0].note,/Nie scalono/);}
+ finally{globalThis.fetch=original;}
 });
