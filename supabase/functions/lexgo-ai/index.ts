@@ -149,6 +149,37 @@ function stagePrompt(run,index){
   "\nŹRÓDŁA ZADEKLAROWANE PRZEZ UŻYTKOWNIKA (niezweryfikowane przez LEXGO):\n"+String(run.verified_sources||"Brak").slice(0,4000)+
   "\nPOPRZEDNIE ETAPY (wynik modelu, nie stanowi dowodu):\n"+previous;
 }
+/** Retrieve a bounded, citation-rich window from the full indexed case archive.
+ * The index stores all pages; model context is intentionally selective and charged to
+ * the calling office wallet. This is retrieval, not proof of exhaustive case review.
+ */
+async function indexedCaseEvidence(userDb,run){
+ const docs=await userDb.from("ai_case_source_documents")
+  .select("id,filename,page_count,indexed_count")
+  .eq("organization_id",run.organization_id).eq("case_id",run.case_id)
+  .eq("state","ready").order("created_at",{ascending:false}).limit(150);
+ if(docs.error)throw Error("AI_CASE_INDEX_UNAVAILABLE");
+ if(!docs.data?.length)return "";
+ const query=[run.document_type,run.instructions,run.source_text].join(" ").slice(0,1200);
+ const retrieval=await userDb.rpc("ai_retrieve_case_pages",{
+  p_case:run.case_id,p_query:query,p_max:28
+ });
+ if(retrieval.error)throw Error("AI_CASE_RETRIEVAL_FAILED");
+ const all=(retrieval.data||[]);
+ const overview=docs.data.map(d=>String(d.filename).slice(0,120)+
+  " ("+d.indexed_count+"/"+d.page_count+" stron/fragmentów)").join("; ");
+ const entries=all.map((p,i)=>{
+  const text=String(p.content||"").slice(0,3400);
+  return "[DOWÓD "+(i+1)+": "+String(p.filename||"").slice(0,100)+
+   ", strona/fragment "+p.page_number+"]\n"+text;
+ });
+ return "\n\nZAINDEKSOWANE AKTA SPRAWY (spis dokumentów, bez ograniczenia liczby stron w bazie):\n"+
+  overview.slice(0,9000)+
+  "\nODNALEZIONE FRAGMENTY Z INDEKSU (wybrane algorytmem wyszukiwania; NIE jest to kompletna lektura każdej strony):\n"+
+  entries.join("\n\n")+
+  "\nPowołuj dowody w formie [nazwa dokumentu, strona/fragment]. Jeżeli nie odnaleziono dowodu, oznacz [DO WERYFIKACJI]. Nie twierdź, że przeanalizowałeś wszystkie strony, jeśli pobrano tylko fragmenty.";
+}
+
 function revisionPrompt(run,excerpt,instruction){
  return "Proponujesz WYŁĄCZNIE zastępczy fragment istniejącego projektu pisma. NIE PRZEPISUJ całego pisma i nie zmieniaj innych jego części."+
   "\nRODZAJ: "+run.document_type+
@@ -419,7 +450,8 @@ Deno.serve(async req=>{
     }
   }
   const sourceEvidence=await publicLegalEvidence(run.verified_sources);
-  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx)+sourceEvidence+styleAddendum,
+  const caseEvidence=await indexedCaseEvidence(userDb,run);
+  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum,
     isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800));
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
   const parsed=decode(raw);
