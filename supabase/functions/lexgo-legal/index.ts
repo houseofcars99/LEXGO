@@ -3,6 +3,7 @@ import {createClient} from "npm:@supabase/supabase-js@2.57.0";
    Never represent a search hit as proof of the proposition asserted in a pleading. */
 const URL=Deno.env.get("SUPABASE_URL")||"";
 const ANON=Deno.env.get("SUPABASE_ANON_KEY")||"";
+const SERVER=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
 const ORIGINS=["https://lexgo-ecru-nu.vercel.app","http://localhost:5173"];
 const uuid=x=>typeof x==="string"&&/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(x);
 function response(body,status,origin){
@@ -60,6 +61,28 @@ async function eliLookup(publisher,year,position){
   url:"https://eli.gov.pl/eli/"+id+"/ogl",
   snippet:result.status?"Status w metadanych: "+String(result.status).slice(0,120):""};
 }
+/** Persist metadata from authenticated source lookups in a shared public-law index.
+ * Only public official records. No client cases or copyrighted commentary.
+ */
+async function cachePublicSources(items){
+ if(!SERVER||!Array.isArray(items)||!items.length)return;
+ const admin=createClient(URL,SERVER,{auth:{persistSession:false,autoRefreshToken:false}});
+ const rows=items.filter(Boolean).slice(0,20).map(item=>({
+  id:(item.kind==="eli"?"ELI:":"SAOS:")+String(item.id),
+  source:item.kind==="eli"?"ELI":"SAOS",
+  title:String(item.title||item.identifier||"").slice(0,600),
+  identifier:String(item.identifier||"").slice(0,150),
+  public_url:String(item.url||"").slice(0,1200),
+  published_date:/^\\d{4}-\\d{2}-\\d{2}$/.test(String(item.date||""))?item.date:null,
+  metadata:{status:item.status||null,inForce:item.inForce||null},
+  last_checked_at:new Date().toISOString()
+ })).filter(x=>x.title&&x.public_url);
+ if(rows.length){
+  const {error}=await admin.from("legal_source_index").upsert(rows,{onConflict:"id"});
+  if(error)console.error("Legal metadata cache failed:",error.code);
+ }
+}
+
 function eliCitations(text){
  const results=[];const re=/\b(?:Dz\.?\s*U\.?|Dz\.U\.)\s*(?:z\s*)?(\d{4})\s*(?:r\.?\s*)?(?:(?:Nr|nr)\s*\d+\s*,?\s*)?poz\.?\s*(\d{1,5})/gi;
  for(const m of text.matchAll(re)){const key=m[1]+"/"+m[2];if(!results.some(x=>x.key===key))results.push({key,raw:m[0],year:Number(m[1]),position:Number(m[2])});if(results.length>=8)break;}
@@ -94,10 +117,12 @@ Deno.serve(async req=>{
     const query=String(body.query||"").trim().slice(0,150);
     if(query.length<3)return err("QUERY_TOO_SHORT",origin);
     const items=await saosSearch(query,Boolean(body.exact));
+    await cachePublicSources(items);
     return response({ok:true,items,source:"SAOS",checkedAt:new Date().toISOString()},200,origin);
    }
    if(body.kind==="eli"){
     const item=await eliLookup(body.publisher,body.year,body.position);
+    if(item)await cachePublicSources([item]);
     return response({ok:true,items:item?[item]:[],source:"ELI",checkedAt:new Date().toISOString()},200,origin);
    }
    return err("UNKNOWN_SOURCE",origin);
@@ -111,6 +136,7 @@ Deno.serve(async req=>{
     ...eli.map(async x=>({citation:x.raw,kind:"eli",found:await eliLookup("DU",x.year,x.position)})),
     ...cases.map(async x=>({citation:x,kind:"saos",found:(await saosSearch(x,true))[0]||null}))
    ]);
+   await cachePublicSources(matches.filter(r=>r.status==="fulfilled").map(r=>r.value.found).filter(Boolean));
    const results=matches.map((r,i)=>{
      const citation=i<eli.length?eli[i].raw:cases[i-eli.length];
      if(r.status==="rejected")return {citation,status:"unavailable",note:"Źródło chwilowo niedostępne — brak weryfikacji."};
