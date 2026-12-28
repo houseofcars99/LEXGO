@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save } from 'lucide-react';
-import {stagesFor,MODES,summaryUsage,patchDraft,draftExport} from './aiWorkflow.mjs';
+import {stagesFor,MODES,summaryUsage,patchDraft,draftExport,finalDraft} from './aiWorkflow.mjs';
 import './lexgoAI.css';
 import AiDraftEditor from './AiDraftEditor.jsx';
 import AiDocumentImporter from './AiDocumentImporter.jsx';
@@ -65,7 +65,7 @@ function exportText(text,filename){
 }
 function plainText(run) {
   const header='LEXGO AI — PROJEKT ROBOCZY DO WERYFIKACJI PRZEZ PRAWNIKA\n\n';
-  const main=run.responses?.drafter?.content||'Nie utworzono jeszcze projektu.';
+  const main=finalDraft(run)||'Nie utworzono jeszcze projektu.';
   const check=run.responses?.reviewer;
   return header+main+(check?'\n\n=== KONTROLA JAKOŚCI ===\n'+check.content+
     '\n\nSPRAWY DO WERYFIKACJI:\n'+check.required_verification.map(x=>'- '+x).join('\n'):'');
@@ -104,7 +104,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const budgetUSD=value=>"$"+(Number(value||0)/1000000).toFixed(2);
   const thisRunUsage=useMemo(()=>summaryUsage(usage.filter(u=>u.run_id===active)),[usage,active]);
   const applied=useMemo(()=>revisions.filter(r=>approved.includes(r.id)),[revisions,approved]);
-  const revisionPreview=useMemo(()=>patchDraft(current?.responses?.drafter?.content||'',applied),[current?.responses?.drafter?.content,applied]);
+  const revisionPreview=useMemo(()=>patchDraft(finalDraft(current),applied),[current?.responses?.drafter?.content,current?.responses?.editor?.content,applied]);
 
   useEffect(()=>{
     setSelectedCase(old=>validCase(cases,old)?old:(cases[0]?.id||''));
@@ -175,16 +175,16 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setError('');setMessage('');
     if(!chosenCase||!config.configured||!budgetReady||busy)return;
     if(!consent){setError('Wymagana jest świadoma zgoda na przesłanie podanego materiału do zewnętrznego API.');return;}
-    if(instructions.trim().length<10||(source.trim().length<30&&indexedCount===0)){
-      setError('Podaj instrukcję (min. 10 znaków) i opis materiału (min. 30 znaków).');return;
+    if(instructions.trim().length<10){
+      setError('Podaj instrukcję (min. 10 znaków).');return;
     }
     setBusy(true);
     try{
       const sourceContent=source.trim().length>=30?source.trim():
-        'W sprawie znajdują się zaindeksowane dokumenty. Przeanalizuj dokumenty i wyszukaj fragmenty odpowiadające celowi wskazanemu w instrukcji.';
+        [source.trim(),indexedCount>0?'W sprawie znajdują się zaindeksowane dokumenty. Wyszukaj fragmenty adekwatne do instrukcji.':'Brak dodatkowego materiału faktycznego. Nie wymyślaj faktów; opracuj zagadnienie z polecenia.'].filter(Boolean).join('\n');
       const res=await db.from('ai_draft_runs').insert({
         organization_id:orgId,case_id:selectedCase,created_by:userId,
-        workflow_version:2,mode,document_type:kind,instructions:instructions.trim(),source_text:sourceContent,
+        workflow_version:3,mode,document_type:kind,instructions:instructions.trim(),source_text:sourceContent,
         verified_sources:providedRefs.trim(),external_processing_consent:true
       }).select('id').single();
       if(res.error)throw res.error;
@@ -235,13 +235,13 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   }
   function selectDraftText(){
     const txt=String(window.getSelection?.()?.toString()||'').trim();
-    if(txt.length>=30&&txt.length<=3000&&current?.responses?.drafter?.content?.includes(txt)){setExcerpt(txt);setMessage('Wstawiono zaznaczenie do formularza poprawki.');}
+    if(txt.length>=30&&txt.length<=3000&&finalDraft(current).includes(txt)){setExcerpt(txt);setMessage('Wstawiono zaznaczenie do formularza poprawki.');}
     else setError('Zaznacz 30–3000 znaków w projekcie lub wklej fragment ręcznie.');
   }
   return <div className="ai-root">
     <div className="ai-hero">
       <div><span className="lx-overline">LEXGO LEGAL WRITER 2.0</span><h2>Dwa agenty. Trzy tryby. Kontrola kosztów.</h2>
-        <p>FAST: jedno wywołanie · STANDARD: autor i recenzent · DEEP: pełniejsza analiza i recenzja. Stare projekty pozostają dostępne.</p></div>
+        <p>Automatyczny research ELI i SAOS. FAST: jeden agent · STANDARD i DEEP: Expert, Reviewer, Editor. Stare projekty pozostają dostępne.</p></div>
       <BrainCircuit size={33}/>
     </div>
     <div className="ai-warning"><AlertTriangle size={19}/>
@@ -251,6 +251,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     <div className="ai-flow ai-flow-v2">
       <div className="ai-agent"><PenLine size={20}/><b>Legal Expert</b><small>Analiza prawna i przygotowanie projektu</small></div>
       <div className="ai-agent"><ShieldCheck size={20}/><b>Legal Reviewer</b><small>Niezależna kontrola w trybach STANDARD i DEEP</small></div>
+      <div className="ai-agent"><PenLine size={20}/><b>Legal Editor</b><small>Spójna wersja po recenzji</small></div>
       <div className="ai-agent"><DollarSign size={20}/><b>Zużycie i koszty</b><small>Tokeny każdego etapu i szacunkowe USD</small></div>
     </div>
     <div className="ai-config">
@@ -278,7 +279,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           <div className="ai-modes">{MODES.map(m=><button type="button" className={"ai-mode "+(mode===m.id?"selected":"")} key={m.id} onClick={()=>setMode(m.id)}><b>{m.title}</b><small>{m.subtitle}</small></button>)}</div>
           <label>Cel i instrukcje<textarea rows={3} maxLength={3000} value={instructions} onChange={e=>setInstructions(e.target.value)}
             placeholder="Np. sporządź zażalenie na postanowienie o zabezpieczeniu, wskaż brak uprawdopodobnienia roszczenia…" required/></label>
-          <label>Dodatkowe fakty i instrukcje (opcjonalnie, jeśli zaindeksowano dokumenty)<textarea rows={7} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
+          <label>Dodatkowe fakty i instrukcje (opcjonalnie)<textarea rows={7} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
             placeholder="Wklej dodatkowe ustalenia, stanowisko klienta lub istotne informacje niewynikające z dokumentów. Akta indeksowane są oddzielnie poniżej."/></label>
           <AiDocumentImporter db={db} orgId={orgId} caseId={selectedCase}
             disabled={busy} onIndexed={async()=>{
@@ -288,7 +289,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               setImportNotice('Indeks akt został zaktualizowany. Agent wyszuka odpowiednie strony do opracowania.');
             }}/>
           {importNotice&&<p className="ai-importer-note" role="status">{importNotice}</p>}
-          <label>Podane źródła prawne (opcjonalnie; niezweryfikowane)<textarea rows={2} maxLength={4000} value={providedRefs} onChange={e=>setProvidedRefs(e.target.value)}
+          <label>Dodatkowe źródła prawne (opcjonalne; research automatyczny)<textarea rows={2} maxLength={4000} value={providedRefs} onChange={e=>setProvidedRefs(e.target.value)}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
           <label className="ai-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
             <span>Potwierdzam, że materiał jest fikcyjny i świadomie wyrażam zgodę na jego przekazanie do zewnętrznego API w celu wygenerowania tego opracowania.</span></label>
@@ -341,6 +342,19 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             {stageResults[detail]?<>
               <h4>{stageResults[detail].heading}</h4>
               <pre>{stageResults[detail].content}</pre>
+              {Array.isArray(stageResults[detail].public_sources)&&<div className="ai-issues">
+                <b>Automatycznie sprawdzone źródła · {stageResults[detail].public_sources.length}</b>
+                {stageResults[detail].public_sources.map(r=><details key={r.kind+'-'+r.id} className="ai-legal-result">
+                  <summary>{r.kind} · {r.title} · {r.level==='text'?'odczyt fragmentów':'metadane'}</summary>
+                  <p>{r.note} {r.legalStatusDate?'Stan publikacji: '+r.legalStatusDate+'.':''}</p>
+                  <a href={r.url} target="_blank" rel="noopener noreferrer">Otwórz publikację</a>
+                  {r.textUrl&&<p><a href={r.textUrl} target="_blank" rel="noopener noreferrer">Tekst źródłowy</a></p>}
+                  {r.excerpts?.map((e,i)=><div key={i}><b>{e.article?'Art. '+e.article:'Fragment orzeczenia'}{e.partial?' · fragment':''}</b><pre>{e.text}</pre></div>)}
+                  <small>Pobrano: {new Date(r.checkedAt).toLocaleString('pl-PL')}</small>
+                </details>)}
+                {stageResults[detail].research_notes?.map((n,i)=><p key={i}>• {n}</p>)}
+                <p>Potwierdzenie publikacji lub odczyt fragmentu nie gwarantuje aktualności ani prawidłowej interpretacji.</p>
+              </div>}
               {stageResults[detail].issues?.length>0&&<div className="ai-issues"><b>Uwagi i ryzyka</b>{stageResults[detail].issues.map((issue,i)=><p key={i}>• {issue}</p>)}</div>}
               {stageResults[detail].required_verification?.length>0&&<div className="ai-issues"><b>Do weryfikacji przez prawnika</b>{stageResults[detail].required_verification.map((issue,i)=><p key={i}>• {issue}</p>)}</div>}
             </>:<p className="ai-empty">Agent nie został jeszcze uruchomiony.</p>}
@@ -380,6 +394,6 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       </section>
     </div>
     <AiDraftEditor db={db} orgId={orgId} userId={userId} run={current}/>
-    <p className="ai-footnote">Zgodnie z zasadą human-in-the-loop żadna odpowiedź nie jest automatycznie podpisywana, publikowana ani wysyłana do sądu. DOCX, bezpośrednia analiza załączników i live research ELI/SAOS są kolejnymi etapami.</p>
+    <p className="ai-footnote">Zgodnie z zasadą human-in-the-loop żadna odpowiedź nie jest automatycznie podpisywana, publikowana ani wysyłana do sądu. Źródła i końcowy projekt wymagają niezależnej kontroli prawnika.</p>
   </div>;
 }

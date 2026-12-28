@@ -18,7 +18,7 @@ export default function AiDraftEditor({db,orgId,userId,run}){
  const [savingSample,setSavingSample]=useState(false);
  const [notice,setNotice]=useState('');
  const [error,setError]=useState('');
- const draft=String(run?.responses?.drafter?.content||'');
+ const draft=String(run?.responses?.editor?.content||run?.responses?.drafter?.content||'');
  const canEdit=Boolean(run?.id&&draft);
  function alertReset(){setNotice('');setError('');}
  useEffect(()=>{

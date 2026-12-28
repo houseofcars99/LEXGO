@@ -16,14 +16,17 @@ export const MODE_STAGES={
   {id:'reviewer',label:'Legal Reviewer — DEEP',description:'Rozszerzona kontrola argumentów i źródeł'}
  ]
 };
+const EDITOR_STAGE={id:'editor',label:'Legal Editor',description:'Spójny projekt po recenzji'};
+export const V3_MODE_STAGES={fast:MODE_STAGES.fast,standard:[...MODE_STAGES.standard,EDITOR_STAGE],deep:[...MODE_STAGES.deep,EDITOR_STAGE]};
+export function finalDraft(run){return String(run?.responses?.editor?.content||run?.responses?.drafter?.content||'');}
 export const MODES=[
- {id:'fast',title:'FAST',subtitle:'Proste pisma · 1 agent'},
- {id:'standard',title:'STANDARD',subtitle:'Pisma procesowe · 2 agenty'},
- {id:'deep',title:'DEEP',subtitle:'Sprawy złożone · 2 agenty'}
+ {id:'fast',title:'FAST',subtitle:'Proste pisma · 1 agent + źródła'},
+ {id:'standard',title:'STANDARD',subtitle:'Pisma procesowe · 3 agenty'},
+ {id:'deep',title:'DEEP',subtitle:'Sprawy złożone · 3 agenty'}
 ];
 export function stagesFor(run){
  return Number(run?.workflow_version||1)===1?LEGACY_STAGES:
-  (MODE_STAGES[run?.mode]||MODE_STAGES.standard);
+  (Number(run?.workflow_version)===3?(V3_MODE_STAGES[run?.mode]||V3_MODE_STAGES.standard):(MODE_STAGES[run?.mode]||MODE_STAGES.standard));
 }
 export function summaryUsage(rows=[]){
  return rows.reduce((a,r)=>({
@@ -49,7 +52,7 @@ export function patchDraft(draft,revisions=[]){
  return {text,applied,skipped};
 }
 export function draftExport(run,revisions=[]){
- const base=String(run?.responses?.drafter?.content||'');
+ const base=finalDraft(run);
  const amended=patchDraft(base,revisions);
  let text='LEXGO AI — ROBOCZY PROJEKT DO WERYFIKACJI PRZEZ PRAWNIKA\n\n'+amended.text;
  const check=run?.responses?.reviewer;
@@ -58,6 +61,8 @@ export function draftExport(run,revisions=[]){
   if(Array.isArray(check.required_verification))
     text+='\n\nDO WERYFIKACJI:\n'+check.required_verification.map(x=>'- '+x).join('\n');
  }
+ const editor=run?.responses?.editor;
+ if(editor?.required_verification?.length)text+='\n\n=== PO REDAKCJI — DO WERYFIKACJI ===\n'+editor.required_verification.map(x=>'- '+x).join('\n');
  if(amended.applied.length){
   text+='\n\n=== INFORMACJA O ZMIANACH ===\nZastosowano '+amended.applied.length+
    ' propozycji redakcji fragmentów. Po zmianach wymagany jest ponowny przegląd pisma przez prawnika.';

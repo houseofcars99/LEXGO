@@ -41,7 +41,7 @@ export default function LegalResearchPanel({db,orgId,onAddSource,run}){
  async function verify(){
    setError('');setBusy(true);setVerification([]);
    try{
-     const draft=String(run?.responses?.drafter?.content||'');
+     const draft=String(run?.responses?.editor?.content||run?.responses?.drafter?.content||'');
      const reviewer=String(run?.responses?.reviewer?.content||'');
      const res=await legalRequest(db,{action:'verify',organization_id:orgId,text:(draft+'\n'+reviewer).slice(0,18000)});
      setVerification(res.results||[]);setCheckedAt(res.checkedAt||'');

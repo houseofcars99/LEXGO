@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stagesFor,summaryUsage,patchDraft,draftExport} from '../src/aiWorkflow.mjs';
+import {stagesFor,summaryUsage,patchDraft,draftExport,finalDraft} from '../src/aiWorkflow.mjs';
 
 test('legacy drafts remain five-stage regardless of mode',()=>{
  assert.deepEqual(stagesFor({workflow_version:1,mode:'premium'}).map(s=>s.id),
@@ -40,4 +40,15 @@ test('export includes explicit review invalidation warning after modification',(
  const rev={id:'3',state:'complete',original_excerpt:'Oryginalny fragment pisma procesowego.',replacement:'Poprawiony fragment pisma procesowego.'};
  const text=draftExport(run,[rev]);
  assert.match(text,/Poprawiony fragment/);assert.match(text,/dotyczy pierwotnej wersji/i);
+});
+
+test('v3 preserves FAST and adds a distinct Editor stage to Standard/Deep',()=>{
+ assert.deepEqual(stagesFor({workflow_version:3,mode:'fast'}).map(s=>s.id),['drafter']);
+ for(const m of ['standard','deep'])assert.deepEqual(stagesFor({workflow_version:3,mode:m}).map(s=>s.id),['drafter','reviewer','editor']);
+});
+test('editor output is the final export base, original remains available',()=>{
+ const run={responses:{drafter:{content:'Pierwotna wersja'},reviewer:{content:'Uwagi'},editor:{content:'Wersja po recenzji',required_verification:['Potwierdź datę']}}};
+ assert.equal(finalDraft(run),'Wersja po recenzji');
+ assert.match(draftExport(run),/Wersja po recenzji/);assert.match(draftExport(run),/Potwierdź datę/);
+ assert.equal(run.responses.drafter.content,'Pierwotna wersja');
 });
