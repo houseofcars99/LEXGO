@@ -1,13 +1,11 @@
-import React,{useState} from 'react';
-import {FileText,Upload,AlertTriangle,CheckCircle2,LoaderCircle} from 'lucide-react';
+import React,{useEffect,useState} from 'react';
+import {FileText,Upload,AlertTriangle,CheckCircle2,LoaderCircle,Trash2} from 'lucide-react';
 
-const MAX_FILE_BYTES=25*1024*1024;
-const MAX_INPUT_CHARS=110000;
-const PAGE_CAP=160;
 const allowed=file=>/\.(pdf|docx)$/i.test(file.name);
-function compact(text){return String(text||'').replace(/\u0000/g,'').replace(/[ \t]+/g,' ').replace(/\n{4,}/g,'\n\n\n');}
-async function pdfText(file,onPage){
- // Parse in browser: file bytes are not sent to any external service.
+const tidy=text=>String(text||'').replace(/\u0000/g,'').replace(/[ \t]+/g,' ').replace(/\n{4,}/g,'\n\n\n');
+const errorText=e=>String(e?.message||e||'Nieznany błąd').slice(0,350);
+
+async function extractPdf(file,onProgress,onPages){
  const pdfjs=await import('pdfjs-dist');
  const worker=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
  pdfjs.GlobalWorkerOptions.workerSrc=worker;
@@ -15,93 +13,185 @@ async function pdfText(file,onPage){
  const task=pdfjs.getDocument({data:raw,useSystemFonts:true});
  const pdf=await task.promise;
  try{
-  const parts=[],blank=[];
-  let size=0;
-  const maxPages=Math.min(pdf.numPages,PAGE_CAP);
-  for(let page=1;page<=maxPages;page++){
+  const empty=[];
+  let batch=[];
+  for(let page=1;page<=pdf.numPages;page++){
    const sheet=await pdf.getPage(page);
-   const items=(await sheet.getTextContent()).items;
-   let line='',prevY=null,arr=[];
-   for(const chunk of items){
+   try{
+    const chunks=(await sheet.getTextContent()).items;
+    const lines=[];let line='',previousY=null;
+    for(const chunk of chunks){
      if(!('str' in chunk))continue;
      const y=chunk.transform?.[5]??null;
-     if(prevY!==null&&y!==null&&Math.abs(prevY-y)>5&&line.trim()){arr.push(line.trim());line='';}
+     if(previousY!==null&&y!==null&&Math.abs(previousY-y)>5&&line.trim()){
+      lines.push(line.trim());line='';
+     }
      line+=chunk.str+(chunk.hasEOL?'\n':' ');
-     prevY=y;
-   }
-   if(line.trim())arr.push(line.trim());
-   const pageText=compact(arr.join('\n'));
-   if(pageText.length<45)blank.push(page);
-   parts.push('[Strona '+page+']\n'+pageText);
-   size+=pageText.length;
-   onPage?.(page,maxPages);
-   if(size>MAX_INPUT_CHARS)break;
+     previousY=y;
+    }
+    if(line.trim())lines.push(line.trim());
+    const content=tidy(lines.join('\n')).trim();
+    if(content.length<45)empty.push(page);
+    if(content.length>240000)throw Error('Strona '+page+' jest wyjątkowo obszerna; wymaga podziału na części.');
+    batch.push({page_number:page,content:content||'[Brak tekstu — możliwy skan; wymagany OCR]'});
+    if(batch.length>=8){await onPages(batch);batch=[];}
+    onProgress?.(page,pdf.numPages);
+   }finally{sheet.cleanup();}
   }
-  return {text:parts.join('\n\n'),pages:pdf.numPages,
-    warnings:[...(blank.length?['Strony bez rozpoznawalnego tekstu (skan/obraz): '+blank.slice(0,20).join(', ')+'. OCR nie jest jeszcze dostępny.']:[]),
-      ...(pdf.numPages>maxPages?['Wczytano maksymalnie '+maxPages+' stron z '+pdf.numPages+'.']:[]),
-      ...(size>MAX_INPUT_CHARS?['Ograniczenie długości tekstu: pozostałe strony pominięto.']:[])]};
+  if(batch.length)await onPages(batch);
+  return {pages:pdf.numPages,warnings:empty.length?['Strony bez odczytywalnego tekstu (OCR wymagany): '+empty.slice(0,25).join(', ')+(empty.length>25?' i kolejne '+(empty.length-25):'')]:[]};
  }finally{await pdf.destroy();}
 }
-async function docxText(file){
+function splitDocx(text){
+ const max=12000;
+ const pages=[];let current='';
+ const lines=tidy(text).split('\n');
+ for(const line of lines){
+  if(current.length+line.length+1>max&&current){
+   pages.push(current);current='';
+  }
+  if(line.length>max){
+   let remainder=line;
+   while(remainder.length>max){pages.push(remainder.slice(0,max));remainder=remainder.slice(max);}
+   current+=remainder+'\n';
+  }else current+=line+'\n';
+ }
+ if(current.trim())pages.push(current.trim());
+ return pages;
+}
+async function extractDocx(file,onPages){
  const mammoth=await import('mammoth/mammoth.browser');
  const parser=mammoth.default||mammoth;
  const parsed=await parser.extractRawText({arrayBuffer:await file.arrayBuffer()});
- const text=compact(parsed.value);
- return {text,pages:null,warnings:(parsed.messages||[]).filter(x=>x.type==='warning').map(x=>String(x.message).slice(0,170)).slice(0,5)};
+ const parts=splitDocx(parsed.value);
+ if(!parts.length)throw Error('DOCX nie zawiera rozpoznawalnego tekstu.');
+ for(let index=0;index<parts.length;index+=8){
+  await onPages(parts.slice(index,index+8).map((text,j)=>({page_number:index+j+1,content:text})));
+ }
+ return {pages:parts.length,warnings:['DOCX podzielono na '+parts.length+' fragmentów tekstu (numer fragmentu nie oznacza numeru strony Word).',
+  ...(parsed.messages||[]).filter(x=>x.type==='warning').map(x=>String(x.message).slice(0,170)).slice(0,4)]};
 }
-export default function AiDocumentImporter({disabled,onExtract,existingLength=0}){
+export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed}){
  const [rows,setRows]=useState([]);
  const [busy,setBusy]=useState(false);
  const [progress,setProgress]=useState('');
- async function selectFiles(e){
-   const files=Array.from(e.target.files||[]).slice(0,8);
-   e.target.value='';
-   if(disabled||busy||!files.length)return;
-   setBusy(true);setProgress('Wczytywanie plików…');
-   let remaining=Math.max(0,120000-existingLength);
-   let extracted=[];
-   let reports=[];
-   for(const file of files){
-     try{
-       if(!allowed(file))throw Error('Dozwolone są wyłącznie PDF i DOCX.');
-       if(file.size>MAX_FILE_BYTES)throw Error('Plik ma ponad 25 MB.');
-       if(!remaining)throw Error('Wykorzystano limit materiału wejściowego.');
-       const info=/\.pdf$/i.test(file.name)
-         ?await pdfText(file,(page,total)=>setProgress(file.name+' — '+page+'/'+total+' stron'))
-         :await docxText(file);
-       const label='=== '+file.name.replace(/[\r\n]/g,' ').slice(0,160)+' ===\n';
-       const body=info.text.trim().slice(0,Math.max(0,remaining-label.length-4));
-       if(body.length<30)throw Error('Nie znaleziono wystarczającego tekstu. To może być skan wymagający OCR.');
-       const chunk=label+body;
-       remaining-=chunk.length+3;
-       extracted.push(chunk);
-       reports.push({name:file.name,ok:true,chars:body.length,pages:info.pages,
-         warnings:[...info.warnings,...(body.length<info.text.trim().length?['Tekst skrócono do dostępnego limitu.']:[])]});
-     }catch(err){reports.push({name:file.name,ok:false,error:String(err.message||err)});}
-   }
-   setRows(reports);
-   setProgress('');
-   setBusy(false);
-   if(extracted.length)onExtract?.(extracted.join('\n\n'));
+ const [reports,setReports]=useState([]);
+ const [error,setError]=useState('');
+ async function reload(){
+  if(!db||!orgId||!caseId){setRows([]);return;}
+  const {data,error:e}=await db.from('ai_case_source_documents')
+    .select('id,filename,source_type,page_count,indexed_count,state,created_at,uploaded_by')
+    .eq('organization_id',orgId).eq('case_id',caseId)
+    .order('created_at',{ascending:false}).limit(150);
+  if(e)setError('Nie można odczytać indeksu akt: '+errorText(e));
+  else setRows(data||[]);
  }
+ useEffect(()=>{setRows([]);setReports([]);setError('');reload();},[db,orgId,caseId]);
+ async function removeDocument(doc){
+  if(disabled||busy)return;
+  setBusy(true);setError('');
+  try{
+   const {error:e}=await db.from('ai_case_source_documents')
+    .delete().eq('id',doc.id).eq('organization_id',orgId).eq('case_id',caseId);
+   if(e)throw e;
+   await reload();onIndexed?.();
+  }catch(e){setError('Nie można usunąć dokumentu: '+errorText(e));}
+  finally{setBusy(false);}
+ }
+ async function selectFiles(event){
+  const files=Array.from(event.target.files||[]);
+  event.target.value='';
+  if(disabled||busy||!files.length||!caseId)return;
+  setBusy(true);setError('');setReports([]);
+  const results=[];
+  for(const file of files){
+   let docId=null;
+   try{
+    if(!allowed(file))throw Error('Dozwolone są wyłącznie PDF i DOCX.');
+    const type=/\.pdf$/i.test(file.name)?'pdf':'docx';
+    setProgress('Odczyt '+file.name+'…');
+    // Determine PDF page count before creating document; DOCX chunk count after extraction.
+    let docxParts=null,pageCount=0,docxWarnings=[];
+    if(type==='pdf'){
+     const pdfjs=await import('pdfjs-dist');
+     const worker=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+     pdfjs.GlobalWorkerOptions.workerSrc=worker;
+     const doc=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+     pageCount=doc.numPages;await doc.destroy();
+    }else{
+     const mammoth=await import('mammoth/mammoth.browser');
+     const parser=mammoth.default||mammoth;
+     const parsed=await parser.extractRawText({arrayBuffer:await file.arrayBuffer()});
+     docxParts=splitDocx(parsed.value);
+     pageCount=docxParts.length;
+     docxWarnings=(parsed.messages||[]).filter(x=>x.type==='warning').map(x=>String(x.message).slice(0,160));
+    }
+    if(!pageCount)throw Error('Dokument nie ma stron ani tekstu.');
+    const session=await db.auth.getUser();
+    const uploader=session.data?.user?.id;
+    if(!uploader)throw Error('Zaloguj się ponownie.');
+    const created=await db.from('ai_case_source_documents').insert({
+      organization_id:orgId,case_id:caseId,uploaded_by:uploader,
+      filename:file.name.slice(0,255),source_type:type,page_count:pageCount
+    }).select('id').single();
+    if(created.error)throw created.error;
+    docId=created.data.id;
+    let loaded=0;
+    async function savePages(pages){
+     const rows=pages.map(x=>({...x,document_id:docId,organization_id:orgId,case_id:caseId}));
+     const {error:e}=await db.from('ai_case_source_pages').insert(rows);
+     if(e)throw e;
+     loaded+=rows.length;
+     setProgress(file.name+' · zapisano '+loaded+'/'+pageCount+' stron/fragmentów');
+    }
+    let warnings=[];
+    if(type==='pdf'){
+     const res=await extractPdf(file,(page,total)=>setProgress(file.name+' · '+page+'/'+total+' stron'),savePages);
+     warnings=res.warnings;
+    }else{
+     for(let i=0;i<docxParts.length;i+=8){
+      await savePages(docxParts.slice(i,i+8).map((text,j)=>({page_number:i+j+1,content:text})));
+     }
+     warnings=['DOCX: numery dotyczą fragmentów tekstu, nie stron oryginału.',...docxWarnings];
+    }
+    const completed=await db.rpc('ai_finalize_case_source',{p_document:docId,p_failed:false});
+    if(completed.error)throw completed.error;
+    results.push({name:file.name,ok:true,pages:pageCount,warnings});
+   }catch(e){
+    results.push({name:file.name,ok:false,error:errorText(e)});
+    if(docId){await db.rpc('ai_finalize_case_source',{p_document:docId,p_failed:true});}
+   }
+   setReports([...results]);await reload();
+  }
+  setProgress('');setBusy(false);onIndexed?.();
+ }
+ const ready=rows.filter(x=>x.state==='ready'),count=ready.reduce((sum,x)=>sum+x.indexed_count,0);
  return <div className="ai-importer">
-  <div className="ai-importer-head"><FileText size={17}/><b>Wczytaj pozew i załączniki (PDF/DOCX)</b></div>
-  <p>Tekst dokumentów jest odczytywany lokalnie w przeglądarce. Możesz go przejrzeć w polu materiału i dopiero potem zatwierdzić wysłanie do AI.</p>
+  <div className="ai-importer-head"><FileText size={17}/><b>Zaindeksuj akta PDF/DOCX bez limitu stron</b></div>
+  <p>Wszystkie odczytywalne strony są zapisywane osobno, z nazwą dokumentu i numerem strony. AI wyszukuje istotne fragmenty. Tekst pozostaje w przestrzeni kancelarii; wybrane fragmenty będą przekazane modelowi dopiero po Twojej zgodzie.</p>
   <label className="ai-importer-drop">
    <Upload size={19}/>
-   <span>{busy?'Trwa odczyt…':'Wybierz do 8 plików PDF lub DOCX'}</span>
-   <small>Do 25 MB na plik · 160 stron z jednego PDF · bez OCR</small>
+   <span>{busy?'Indeksowanie akt…':'Wybierz dokumenty PDF lub DOCX'}</span>
+   <small>Bez stałego limitu stron i znaków · zapis partiami · skany wymagają OCR</small>
    <input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple
-    disabled={disabled||busy} onChange={selectFiles}/>
+    disabled={disabled||busy||!caseId} onChange={selectFiles}/>
   </label>
   {busy&&<p role="status"><LoaderCircle size={14}/> {progress}</p>}
-  {rows.map((r,i)=><div className="ai-importer-result" key={r.name+i}>
+  {!!ready.length&&<p className="ai-importer-note"><b>Zaindeksowano {ready.length} dokumentów i {count.toLocaleString('pl-PL')} stron/fragmentów.</b> Źródła przypisane są do wybranej sprawy.</p>}
+  {rows.map(x=><div className="ai-importer-result" key={x.id}>
+    {x.state==='ready'?<CheckCircle2 size={16} color="#27846d"/>:<AlertTriangle size={16} color="#a86924"/>}
+    <span><b>{x.filename}</b> · {x.indexed_count}/{x.page_count} {x.source_type==='pdf'?'stron':'fragmentów'}
+     {x.state!=='ready'&&<small>Stan: {x.state==='failed'?'Import nieukończony — usuń i wczytaj ponownie.':'Indeksowanie trwa lub zostało przerwane.'}</small>}
+    </span>
+    <button type="button" className="lx-btn" title="Usuń dokument z indeksu" disabled={busy||disabled} onClick={()=>removeDocument(x)}><Trash2 size={14}/></button>
+  </div>)}
+  {reports.map((r,i)=><div className="ai-importer-result" key={r.name+i}>
    {r.ok?<CheckCircle2 size={16} color="#27846d"/>:<AlertTriangle size={16} color="#a86924"/>}
-   <span><b>{r.name}</b> {r.ok?('· '+r.chars.toLocaleString('pl-PL')+' znaków'+(r.pages?' · '+r.pages+' stron':'')):'· '+r.error}
-   {r.warnings?.map((w,j)=><small key={j}>{w}</small>)}
+   <span><b>{r.name}</b>{r.ok?' · zapisano '+r.pages+' stron/fragmentów':' · '+r.error}
+    {r.warnings?.map((w,j)=><small key={j}>{w}</small>)}
    </span>
   </div>)}
-  <p className="ai-importer-note">Wersja tekstowa: nie analizuje grafik, tabel jako obrazów ani skanów bez warstwy tekstowej. Materiał ograniczony do 120 000 znaków, a AI może pomijać część szczegółów — zawsze sprawdź kompletność załączników.</p>
+  {error&&<p className="lx-error">{error}</p>}
+  <p className="ai-importer-note">Nie ma sztucznego obcięcia po 160 stronach ani 120 tys. znaków. Rzeczywista przepustowość zależy od pamięci urządzenia, rozmiaru pliku i infrastruktury. Skany i obrazy wymagają osobnego OCR. Materiał do odpowiedzi AI jest wyszukiwany ze stron; nie oznacza to, że każdy fragment został automatycznie uwzględniony w każdym piśmie.</p>
  </div>;
 }
