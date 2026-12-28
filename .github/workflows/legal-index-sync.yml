@@ -1,0 +1,44 @@
+name: Synchronizacja publicznych źródeł prawa LEXGO
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: lexgo-public-law-sync
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_URL: ${{ secrets.LEXGO_SYNC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.LEXGO_SYNC_SERVICE_ROLE_KEY }}
+    steps:
+      - name: Pobierz źródła repozytorium
+        uses: actions/checkout@v4
+      - name: Skonfiguruj Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instaluj zależności
+        run: npm install --no-audit --no-fund
+      - name: Weryfikuj konfigurację synchronizacji
+        id: config
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Brak sekretów LEXGO_SYNC_SUPABASE_URL i LEXGO_SYNC_SERVICE_ROLE_KEY. Synchronizacja nie została uruchomiona."
+          fi
+      - name: Dziennik Ustaw — bieżący rok
+        if: steps.config.outputs.ready == 'true'
+        run: node scripts/sync-legal-index.mjs eli DU "$(date -u +%Y)" 0 50
+      - name: Monitor Polski — bieżący rok
+        if: steps.config.outputs.ready == 'true'
+        run: node scripts/sync-legal-index.mjs eli MP "$(date -u +%Y)" 0 50
+      - name: SAOS — początkowa partia orzeczeń
+        if: steps.config.outputs.ready == 'true'
+        run: node scripts/sync-legal-index.mjs saos 0 10
