@@ -5,15 +5,19 @@ const allowed=file=>/\.(pdf|docx)$/i.test(file.name);
 const tidy=text=>String(text||'').replace(/\u0000/g,'').replace(/[ \t]+/g,' ').replace(/\n{4,}/g,'\n\n\n');
 const errorText=e=>String(e?.message||e||'Nieznany błąd').slice(0,350);
 
-async function extractPdf(file,onProgress,onPages){
+/** OCR runs on rasterized pages in the user's browser; images never leave the browser.
+ * Tesseract downloads Polish/English recognition models on first use.
+ * A single worker is reused for every scanned page of the uploaded document.
+ */
+async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
  const pdfjs=await import('pdfjs-dist');
- const worker=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
- pdfjs.GlobalWorkerOptions.workerSrc=worker;
+ const workerScript=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+ pdfjs.GlobalWorkerOptions.workerSrc=workerScript;
  const raw=new Uint8Array(await file.arrayBuffer());
  const task=pdfjs.getDocument({data:raw,useSystemFonts:true});
  const pdf=await task.promise;
+ let ocrWorker=null,ocrPages=0,unreadable=0,lowConfidence=0;
  try{
-  const empty=[];
   let batch=[];
   for(let page=1;page<=pdf.numPages;page++){
    const sheet=await pdf.getPage(page);
@@ -30,17 +34,45 @@ async function extractPdf(file,onProgress,onPages){
      previousY=y;
     }
     if(line.trim())lines.push(line.trim());
-    const content=tidy(lines.join('\n')).trim();
-    if(content.length<45)empty.push(page);
+    let content=tidy(lines.join('\n')).trim();
+    let ocrMethod='text',confidence=null;
+    if(content.length<80&&ocrEnabled){
+     onProgress?.(page,pdf.numPages,'OCR: odczyt skanu '+page+'/'+pdf.numPages);
+     if(!ocrWorker){
+      const ocr=await import('tesseract.js');
+      ocrWorker=await ocr.createWorker('pol+eng',1,{});
+     }
+     const viewport=sheet.getViewport({scale:1.75});
+     const canvas=document.createElement('canvas');
+     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+     const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
+     if(!ctx)throw Error('Nie można uruchomić OCR: brak kontekstu canvas.');
+     try{
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+      await sheet.render({canvasContext:ctx,viewport}).promise;
+      const result=await ocrWorker.recognize(canvas);
+      const recognized=tidy(result.data?.text||'').trim();
+      confidence=Number.isFinite(result.data?.confidence)?result.data.confidence:null;
+      if(recognized.length>content.length){content=recognized;ocrMethod='tesseract';ocrPages++;}
+      if(confidence!==null&&confidence<65)lowConfidence++;
+     }finally{canvas.width=0;canvas.height=0;}
+    }
+    if(content.length<30){unreadable++;ocrMethod='unreadable';}
     if(content.length>240000)throw Error('Strona '+page+' jest wyjątkowo obszerna; wymaga podziału na części.');
-    batch.push({page_number:page,content:content||'[Brak tekstu — możliwy skan; wymagany OCR]'});
+    batch.push({page_number:page,content:content||'[NIECZYTELNA STRONA — należy zweryfikować skan ręcznie]',
+      ocr_method:ocrMethod,ocr_confidence:confidence});
     if(batch.length>=8){await onPages(batch);batch=[];}
-    onProgress?.(page,pdf.numPages);
+    onProgress?.(page,pdf.numPages,'Zaindeksowano '+page+'/'+pdf.numPages+' stron');
    }finally{sheet.cleanup();}
   }
   if(batch.length)await onPages(batch);
-  return {pages:pdf.numPages,warnings:empty.length?['Strony bez odczytywalnego tekstu (OCR wymagany): '+empty.slice(0,25).join(', ')+(empty.length>25?' i kolejne '+(empty.length-25):'')]:[]};
- }finally{await pdf.destroy();}
+  const warnings=[];
+  if(ocrPages)warnings.push('Rozpoznano OCR '+ocrPages+' stron (polski i angielski); sprawdź nazwiska, kwoty i daty.');
+  if(unreadable)warnings.push(unreadable+' stron nadal bez czytelnego tekstu — konieczna kontrola ręczna.');
+  if(lowConfidence)warnings.push(lowConfidence+' stron OCR miało niską ocenę pewności odczytu.');
+  if(!ocrEnabled)warnings.push('OCR wyłączony: skany bez tekstu mogą być nieczytelne.');
+  return {pages:pdf.numPages,warnings};
+ }finally{if(ocrWorker)await ocrWorker.terminate();await pdf.destroy();}
 }
 function splitDocx(text){
  const max=12000;
@@ -75,6 +107,7 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
  const [rows,setRows]=useState([]);
  const [busy,setBusy]=useState(false);
  const [progress,setProgress]=useState('');
+ const [ocrEnabled,setOcrEnabled]=useState(true);
  const [reports,setReports]=useState([]);
  const [error,setError]=useState('');
  async function reload(){
@@ -146,7 +179,7 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
     }
     let warnings=[];
     if(type==='pdf'){
-     const res=await extractPdf(file,(page,total)=>setProgress(file.name+' · '+page+'/'+total+' stron'),savePages);
+     const res=await extractPdf(file,(page,total,label)=>setProgress(file.name+' · '+(label||page+'/'+total+' stron')),savePages,{ocrEnabled});
      warnings=res.warnings;
     }else{
      for(let i=0;i<docxParts.length;i+=8){
@@ -169,10 +202,12 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
  return <div className="ai-importer">
   <div className="ai-importer-head"><FileText size={17}/><b>Zaindeksuj akta PDF/DOCX bez limitu stron</b></div>
   <p>Wszystkie odczytywalne strony są zapisywane osobno, z nazwą dokumentu i numerem strony. AI wyszukuje istotne fragmenty. Tekst pozostaje w przestrzeni kancelarii; wybrane fragmenty będą przekazane modelowi dopiero po Twojej zgodzie.</p>
+  <label className="ai-style-toggle"><input type="checkbox" checked={ocrEnabled} disabled={busy}
+     onChange={e=>setOcrEnabled(e.target.checked)}/> Rozpoznawaj tekst skanów (OCR polski + angielski w przeglądarce)</label>
   <label className="ai-importer-drop">
    <Upload size={19}/>
    <span>{busy?'Indeksowanie akt…':'Wybierz dokumenty PDF lub DOCX'}</span>
-   <small>Bez stałego limitu stron i znaków · zapis partiami · skany wymagają OCR</small>
+   <small>Bez sztucznego limitu stron · zapis partiami · skany obsługiwane przez OCR</small>
    <input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple
     disabled={disabled||busy||!caseId} onChange={selectFiles}/>
   </label>
@@ -192,6 +227,6 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
    </span>
   </div>)}
   {error&&<p className="lx-error">{error}</p>}
-  <p className="ai-importer-note">Nie ma sztucznego obcięcia po 160 stronach ani 120 tys. znaków. Rzeczywista przepustowość zależy od pamięci urządzenia, rozmiaru pliku i infrastruktury. Skany i obrazy wymagają osobnego OCR. Materiał do odpowiedzi AI jest wyszukiwany ze stron; nie oznacza to, że każdy fragment został automatycznie uwzględniony w każdym piśmie.</p>
+  <p className="ai-importer-note">Nie ma sztucznego obcięcia po 160 stronach ani 120 tys. znaków. Rzeczywista przepustowość zależy od pamięci urządzenia, rozmiaru pliku i infrastruktury. OCR rozpoznaje skany, ale wymaga sprawdzenia nazwisk, dat, kwot i jakości odczytu. Materiał do odpowiedzi AI jest wyszukiwany ze stron; nie oznacza to, że każdy fragment został automatycznie uwzględniony w każdym piśmie.</p>
  </div>;
 }
