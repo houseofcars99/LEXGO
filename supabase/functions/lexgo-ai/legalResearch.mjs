@@ -511,6 +511,10 @@ async function searchJudgments(term,exact,sorting="JUDGMENT_DATE",legalBase=null
 }
 export async function collectPublicLaw(db,run){
  const plan=publicPlan(run),notes=[],records=[];
+ // A case signature may identify a confidential matter. Never send signatures
+ // inferred from a case or model output to a public search engine. Explicit
+ // public SAOS links and fixed public legal topics remain supported.
+ plan.signatures=[];
  if(plan.temporal.mode==="ambiguous"||plan.temporal.mode==="invalid")notes.push("Nie ustalono jednoznacznej daty stanu prawnego. Podane źródła mają charakter pomocniczy; poproś o jedną właściwą datę.");
  else if(plan.temporal.mode==="future")notes.push("Żądana data jest przyszła; można uwzględnić tylko przepisy już ogłoszone, nie da się zagwarantować przyszłego stanu prawnego.");
  const previous=Object.values(run.responses||{}).flatMap(x=>Array.isArray(x?.public_sources)?x.public_sources:[]);

@@ -104,7 +104,7 @@ export default function AiFullCaseAudit({db,orgId,caseId,budgetReady,onBudgetCha
  const percent=count?Math.min(100,entriesDone/count*100):0;
  return <section className="ai-audit-workspace">
   <h3><ScanText size={18}/> Pełny audyt wszystkich stron akt</h3>
-  <p>Historia audytów. Nowy audyt jest wstrzymany w trybie prywatnym, do czasu wdrożenia izolowanego modelu lexGO. Proces jest zapisywany i można go wznowić. Nie zastępuje jednak weryfikacji dowodów przez prawnika.</p>
+  <p>Analiza etapami obejmuje wszystkie zaindeksowane strony. W pilotażu treść jest przesyłana do OpenAI. Proces jest zapisywany i można go wznowić. Nie zastępuje jednak weryfikacji dowodów przez prawnika.</p>
   <div className="ai-audit-form">
    <label>Zakres i cel analizy
     <textarea rows={3} value={instruction} maxLength={2500}
@@ -113,9 +113,9 @@ export default function AiFullCaseAudit({db,orgId,caseId,budgetReady,onBudgetCha
    </label>
    <label className="ai-style-toggle">
     <input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
-    Potwierdzam, że materiał jest fikcyjny. Uruchomienie audytu AI jest obecnie wstrzymane do czasu wdrożenia prywatnego modelu.
+    Rozumiem, że treść stron i raporty będą przesyłane do OpenAI; ZDR i region UE nie są potwierdzone. Mam uprawnienie do takiego przetwarzania.
    </label>
-   <button className="lx-btn" type="button" disabled={busy||running||!consent||instruction.trim().length<10}
+   <button className="lx-btn" type="button" disabled={busy||running||!budgetReady||!consent||instruction.trim().length<10}
     onClick={start}><FileText size={16}/> Utwórz audyt wszystkich stron</button>
   </div>
   {!!jobs.length&&<div className="ai-audit-jobs">

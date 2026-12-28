@@ -179,7 +179,7 @@ export default function AiDraftEditor({db,orgId,userId,run}){
        </div>)}
        {!samples.length&&<p>Nie zapisano jeszcze zaakceptowanych fragmentów.</p>}
      </div>
-     <p className="ai-style-note">Wzorce pozostają prywatne dla Twojego konta. Przed zatwierdzeniem usuń dane identyfikujące; zapisane wzorce nie są przesyłane do zewnętrznego API; generowanie nowych pism oczekuje na prywatny model lexGO.</p>
+     <p className="ai-style-note">Wzorce pozostają prywatne dla Twojego konta. Przed zatwierdzeniem usuń dane identyfikujące; w pilotażu zatwierdzone wzorce mogą być przesyłane do OpenAI przy redakcji pism. Nie zapisuj poufnych danych w przykładach.</p>
    </section>
    {canEdit&&run?.state==='complete'&&<section className="ai-draft-editor">
      <h3><Pencil size={18}/> Edytor pisma procesowego</h3>

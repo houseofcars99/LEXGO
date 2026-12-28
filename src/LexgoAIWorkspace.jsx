@@ -26,7 +26,7 @@ const ISSUES={
   AUDIT_COVERAGE_INCOMPLETE:'Nie potwierdzono analizy wszystkich segmentów w partii. Ponowienie może wiązać się z dodatkowym kosztem.',
   AUDIT_BUSY:'Inna partia audytu jest jeszcze wykonywana. Poczekaj i wznów.',
   AI_AUDIT_PROGRESS_FAILED:'Nie udało się potwierdzić postępu audytu. Wznów po odświeżeniu.',
-  AI_PRIVATE_RUNTIME_REQUIRED:'Tryb prywatny: zewnętrzne modele AI są zablokowane. Oczekiwanie na model uruchamiany w infrastrukturze lexGO.',
+  AI_PRIVATE_RUNTIME_REQUIRED:'Zewnętrzne API AI nie jest dostępne dla tej kancelarii.',
   AI_NOT_CONFIGURED:'Zespół AI nie został jeszcze aktywowany po stronie serwera.',
   AI_BUDGET_EXHAUSTED:'Brak aktywnego budżetu AI lub wyczerpano miesięczny limit kancelarii. Skontaktuj się z administratorem lexGO w sprawie aktywacji/doładowania.',
   AI_BUDGET_CHECK_FAILED:'Nie udało się potwierdzić dostępności budżetu AI. Żaden agent nie został uruchomiony.',
@@ -140,7 +140,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     if(!orgId)return;
     try{
       const data=await invoke(db,{action:'status',organization_id:orgId});
-      setConfig(old=>({...old,budget:data.budget||null}));
+      setConfig(old=>({...old,configured:Boolean(data.configured),model:data.model||null,models:data.models||null,budget:data.budget||null}));
     }catch{setConfig(old=>({...old,budget:null}));}
   }
 
@@ -203,7 +203,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     e.preventDefault();
     setError('');setMessage('');
     if(!chosenCase||!config.configured||!budgetReady||busy)return;
-    if(!consent){setError('Wymagane potwierdzenie materiału testowego; zewnętrzne API jest zablokowane.');return;}
+    if(!consent){setError('Potwierdź warunki testowego przetwarzania danych przez OpenAI.');return;}
     if(instructions.trim().length<10){
       setError('Podaj instrukcję (min. 10 znaków).');return;
     }
@@ -288,7 +288,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setError('');setBusy(true);
     try{
       const {error:e}=await db.from('ai_case_context').upsert({case_id:selectedCase,organization_id:orgId,context_text:contextText.trim(),cited_sources:contextSources.trim(),updated_by:userId,updated_at:new Date().toISOString()},{onConflict:'case_id'});
-      if(e)throw e;setContextReady(true);setMessage('Zapisano fikcyjny opis sprawy do ponownego użycia. Nic nie wysłano do AI.');
+      if(e)throw e;setContextReady(true);setMessage('Zapisano opis sprawy do ponownego użycia. Nic nie wysłano do AI.');
     }catch(e){setError(e.message||'Nie udało się zapisać opisu sprawy.');}
     finally{setBusy(false);}
   }
@@ -310,12 +310,12 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   return <div className="ai-root">
     <div className="ai-hero">
       <div><span className="lx-overline">LEXGO LEGAL WRITER 2.0</span><h2>Analiza akt i przygotowanie pisma</h2>
-        <p>Research z wewnętrznego indeksu lexGO. FAST: jeden agent · STANDARD i DEEP: Expert, Reviewer, Editor. Stare projekty pozostają dostępne.</p></div>
+        <p>Research ELI/SAOS z publicznych identyfikatorów i ogólnych zagadnień, bez wysyłania treści akt do wyszukiwarki. FAST: jeden agent · STANDARD i DEEP: Expert, Reviewer, Editor. Stare projekty pozostają dostępne.</p></div>
       <BrainCircuit size={33}/>
     </div>
     <div className="ai-warning"><AlertTriangle size={19}/>
-      <div><b>Tryb prywatny — zewnętrzne API AI zablokowane.</b>
-        <div>Nie uruchamiamy modelu zewnętrznego ani wyszukiwania w publicznych serwisach na podstawie treści sprawy. Indeks akt i zapisane opracowania pozostają w przypisanej organizacji. Analiza i redakcja AI będą dostępne po wdrożeniu i weryfikacji prywatnego środowiska modelu. Na razie nie wgrywaj rzeczywistych akt na test AI.</div>
+      <div><b>{config.configured?'Pilotaż OpenAI — ZDR i region UE niepotwierdzone':'Tryb prywatny — zewnętrzne API AI niedostępne'}</b>
+        <div>{config.configured?'Uruchomienie analizy przesyła treść akt i generowane raporty do OpenAI (store:false nie oznacza zerowej retencji). Możliwa retencja do 30 dni lub dłużej w wyjątkowych sytuacjach. Testuj na materiale fikcyjnym lub skutecznie zanonimizowanym; nie przesyłaj danych, których nie możesz ujawnić dostawcy. OCR działa lokalnie.':'Indeks akt i opracowania pozostają w organizacji. Analiza zewnętrzna nie jest dostępna dla tej kancelarii.'}</div>
       </div></div>
     <div className="ai-flow ai-flow-v2">
       <div className="ai-agent"><PenLine size={20}/><b>Legal Expert</b><small>Analiza prawna i przygotowanie projektu</small></div>
@@ -326,7 +326,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     <div className="ai-config">
       <div><b>LEXGO AI · dynamiczne modele</b><p>{config.loading?'Sprawdzanie dostępności…':config.configured?
       'Skonfigurowano. FAST: '+(config.models?.fast||'—')+' · STANDARD: '+(config.models?.standard||config.model)+' · DEEP: '+(config.models?.deep||'—'):
-      'Zewnętrzne modele są zablokowane. Prywatny model lexGO nie jest jeszcze dostępny.'}</p></div>
+      'Zewnętrzne modele nie są dostępne dla tej kancelarii.'}</p></div>
       <span className={config.configured?'ai-dot good':'ai-dot'}>{config.configured?'Skonfigurowano':'Tryb prywatny'}</span>
     </div>
     <div className="ai-costline"><DollarSign size={17}/><div><b>Budżet kosztowy kancelarii: {budgetUSD(config.budget?.available_micro_usd)}</b>
@@ -363,7 +363,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
           <p>Jedno opracowanie: pełny audyt zaindeksowanych akt, research prawny, a następnie redakcja i kontrola zgodnie z wybranym trybem.</p>
           <label className="ai-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
-            <span>Potwierdzam, że materiał testowy jest fikcyjny. Przetwarzanie przez zewnętrzne API jest zablokowane.</span></label>
+            <span>Rozumiem, że po uruchomieniu tego zadania tekst akt i raporty zostaną przekazane do OpenAI bez potwierdzonego ZDR i regionu UE; mam uprawnienie do takiego przetwarzania.</span></label>
           <button className="lx-btn primary" disabled={busy||!config.configured||!budgetReady||!cases.length||!consent}>
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
@@ -375,9 +375,9 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           setMessage('Dodano źródło do pola materiału referencyjnego. Zweryfikuj samodzielnie jego treść i aktualność.');
         }}/>
         <div className="ai-casebox"><h3><Save size={16}/> Opis sprawy do ponownego użycia</h3>
-          <p>Ręcznie zatwierdzony materiał fikcyjny, przechowywany przy sprawie. Nie jest automatycznie wysyłany do AI.</p>
+          <p>Ręcznie zatwierdzony materiał, przechowywany przy sprawie. Nie jest automatycznie wysyłany do AI.</p>
           {canManage?<>
-            <textarea rows={5} maxLength={20000} value={contextText} onChange={e=>setContextText(e.target.value)} placeholder="Wspólny fikcyjny opis sprawy do wykorzystania w kolejnych pismach."/>
+            <textarea rows={5} maxLength={20000} value={contextText} onChange={e=>setContextText(e.target.value)} placeholder="Wspólny opis sprawy do wykorzystania w kolejnych pismach."/>
             <textarea rows={2} maxLength={4000} value={contextSources} onChange={e=>setContextSources(e.target.value)} placeholder="Źródła i dowody (do weryfikacji)"/>
             <button type="button" className="lx-btn" disabled={busy||contextText.trim().length<30} onClick={saveContext}><Save size={15}/> Zapisz opis</button>
           </>:<p>Opis sprawy może edytować administrator kancelarii.</p>}

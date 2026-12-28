@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "node --test tests/lexgo-ai-import-export.test.mjs && vite build",
+    "build": "node scripts/prepare-ocr-assets.mjs && node --test tests/lexgo-ai-import-export.test.mjs && vite build",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
@@ -17,7 +17,9 @@
     "mammoth": "1.13.1",
     "docx": "9.21.0",
     "dompurify": "3.5.2",
-    "tesseract.js": "7.0.0"
+    "tesseract.js": "7.0.0",
+    "@tesseract.js-data/pol": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0"
   },
   "devDependencies": {
     "vite": "^7.1.0"

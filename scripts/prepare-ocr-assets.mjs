@@ -1,0 +1,11 @@
+import {mkdirSync,copyFileSync,readdirSync} from 'node:fs';
+import {resolve} from 'node:path';
+const root=resolve('public/assets/ocr');
+for(const dir of ['core','lang'])mkdirSync(resolve(root,dir),{recursive:true});
+copyFileSync('node_modules/tesseract.js/dist/worker.min.js',resolve(root,'worker.min.js'));
+copyFileSync('node_modules/tesseract.js/dist/worker.min.js.LICENSE.txt',resolve(root,'worker.min.js.LICENSE.txt'));
+const core='node_modules/tesseract.js-core';
+for(const name of readdirSync(core).filter(x=>/^tesseract-core.*-lstm\.wasm(?:\.js)?$/.test(x)))copyFileSync(resolve(core,name),resolve(root,'core',name));
+copyFileSync(resolve(core,'LICENSE'),resolve(root,'core/LICENSE'));
+for(const lang of ['pol','eng'])copyFileSync(`node_modules/@tesseract.js-data/${lang}/4.0.0_best_int/${lang}.traineddata.gz`,resolve(root,'lang',`${lang}.traineddata.gz`));
+console.log('OCR assets prepared locally (Polish, English, worker, WASM).');

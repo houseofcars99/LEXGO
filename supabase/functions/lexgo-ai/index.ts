@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import {collectPublicLaw,evidencePrompt,citationWarnings} from "./legalResearch.mjs";
 
-/* LEXGO AI v2. Test data only. No raw case material in logs.
+/* LEXGO AI v3. Organization-scoped OpenAI pilot. No raw case material in application logs.
    IMPORTANT: results are proposals; this function DOES NOT verify Polish law or court judgments.
    Legacy 5-agent runs are intentionally supported without modification. */
 
@@ -56,8 +56,11 @@ const MODELS={
 const URL=Deno.env.get("SUPABASE_URL")||"";
 const ANON=Deno.env.get("SUPABASE_ANON_KEY")||"";
 const SERVER=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
-// Fail closed: no externally hosted inference is permitted, even with old secrets.
-const ENABLED=false;
+// Owner-approved, organization-scoped pilot. No other office can reach provider.
+const PILOT_ORG="858df80a-c814-4b27-99f6-fbce55d74451";
+const API=Deno.env.get("LEXGO_OPENAI_API_KEY")||"";
+const ENABLED=Boolean(API);
+const pilotEnabled=(org)=>ENABLED&&org===PILOT_ORG;
 const ORIGINS=["https://lexgo-ecru-nu.vercel.app","http://localhost:5173"];
 const NOW=()=>new Date().toISOString();
 const uuid=(s)=>typeof s==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -253,8 +256,31 @@ function decode(r){
  };
 }
 async function providerCall(model,effort,roleName,rule,prompt,maxTokens){
- // No outbound inference adapter until a lexGO-controlled, isolated runtime exists.
- throw Error("AI_PRIVATE_RUNTIME_REQUIRED");
+ const ctrl=new AbortController();
+ const timeout=setTimeout(()=>ctrl.abort(),85000);
+ try{
+  const http=await fetch("https://api.openai.com/v1/responses",{
+   method:"POST",signal:ctrl.signal,
+   headers:{"Content-Type":"application/json",Authorization:"Bearer "+API},
+   body:JSON.stringify({
+    model,store:false,
+    instructions:SYSTEM+"\nROLA: "+roleName+"\n"+rule,
+    input:prompt,reasoning:{effort},max_output_tokens:maxTokens,text:{format:FORMAT}
+    // No external tools, no search, no OpenAI file search or stored state.
+   })
+  });
+  if(!http.ok){
+   let providerCode="";
+   try{const e=await http.json();providerCode=String(e?.error?.code||"").slice(0,80);}catch{}
+   if(http.status===429)return Promise.reject(Error(providerCode==="insufficient_quota"?"AI_INSUFFICIENT_QUOTA":"AI_RATE_LIMIT"));
+   if([401,403].includes(http.status))throw Error("AI_PROVIDER_AUTH");
+   if(http.status===404||providerCode==="model_not_found")throw Error("AI_MODEL_UNAVAILABLE");
+   if(http.status===400)throw Error("AI_PROVIDER_BAD_REQUEST");
+   throw Error("AI_PROVIDER_ERROR");
+  }
+  return await http.json();
+ }catch(e){if(e?.name==="AbortError")throw Error("AI_TIMEOUT");throw e;}
+ finally{clearTimeout(timeout);}
 }
 async function storeUsage(admin,run,userId,stage,model,response,revisionId=null){
  const usage=usageInfo(response,model);
@@ -274,6 +300,7 @@ function resultCode(error){return /^[A-Z_]{3,48}$/.test(error?.message||"")?erro
  * For uncertain network outcomes, hold the reservation for operator reconciliation.
  */
 async function meteredCall(admin,run,operation,model,effort,roleName,rule,prompt,maxTokens){
+ if(!pilotEnabled(run.organization_id))throw Error("AI_PRIVATE_RUNTIME_REQUIRED");
  const tariff=PRICING[model];
  if(!tariff)throw Error("AI_PRICING_UNAVAILABLE");
  const bytes=new TextEncoder().encode(SYSTEM+"\nROLA: "+roleName+"\n"+rule+"\n"+prompt).length;
@@ -421,16 +448,17 @@ Deno.serve(async req=>{
      .eq("organization_id",org).maybeSingle();
    if(wallet.error)return failure("AI_BUDGET_CHECK_FAILED",503,origin);
    const budget=wallet.data||{enabled:false,available_micro_usd:0,monthly_limit_micro_usd:0};
+   const permitted=pilotEnabled(org);
    return reply({
-     ok:true,configured:ENABLED,model:ENABLED?MODELS.standard:null,
+     ok:true,configured:permitted,model:permitted?MODELS.standard:null,
      budget:{enabled:Boolean(budget.enabled),available_micro_usd:Number(budget.available_micro_usd||0),
              monthly_limit_micro_usd:Number(budget.monthly_limit_micro_usd||0)},
      workflow_version:3,
-     modes:{fast:V2_STAGES.fast.map(s=>({key:s.key,title:s.name})),
-            standard:V2_STAGES.standard.map(s=>({key:s.key,title:s.name})),
-            deep:V2_STAGES.deep.map(s=>({key:s.key,title:s.name}))},
-     models:ENABLED?{fast:MODELS.fast,standard:MODELS.standard,standardReviewer:MODELS.standardReviewer,deep:MODELS.deep,deepReviewer:MODELS.deepReviewer}:null,
-     privacy_mode:"private_only",privacy:"Zewnętrzne przetwarzanie zablokowane. Oczekiwanie na prywatny model lexGO."
+     modes:{fast:V3_STAGES.fast.map(s=>({key:s.key,title:s.name})),
+            standard:V3_STAGES.standard.map(s=>({key:s.key,title:s.name})),
+            deep:V3_STAGES.deep.map(s=>({key:s.key,title:s.name}))},
+     models:permitted?{fast:MODELS.fast,standard:MODELS.standard,standardReviewer:MODELS.standardReviewer,deep:MODELS.deep,deepReviewer:MODELS.deepReviewer}:null,
+     privacy_mode:permitted?"openai_pilot":"private_only",privacy:permitted?"OpenAI API: store:false, brak potwierdzonego ZDR i regionu UE. Tylko po zatwierdzeniu przez prawnika.":"Zewnętrzne przetwarzanie zablokowane dla tej organizacji."
    },200,origin);
  }
  if(body?.action==="audit-next"){
@@ -440,6 +468,7 @@ Deno.serve(async req=>{
      .select("id,organization_id,case_id,created_by,instruction,state,total_pages,draft_run_id")
      .eq("id",body.id).eq("created_by",user.id).maybeSingle();
    if(auditResult.error||!auditResult.data)return failure("NOT_FOUND_OR_FORBIDDEN",404,origin);
+   if(!pilotEnabled(auditResult.data.organization_id))return failure("AI_PRIVATE_RUNTIME_REQUIRED",403,origin);
    if(auditResult.data.draft_run_id)return failure("AUDIT_LINKED_TO_RUN",409,origin);
    return processAuditBatch(userDb,auditResult.data,user.id,origin);
  }
@@ -454,6 +483,7 @@ Deno.serve(async req=>{
  if(found.error)return failure("DATABASE_READ_ERROR",500,origin);
  const run=found.data;
  if(!run)return failure("NOT_FOUND_OR_FORBIDDEN",404,origin);
+ if(!pilotEnabled(run.organization_id))return failure("AI_PRIVATE_RUNTIME_REQUIRED",403,origin);
  if(run.archived_at)return failure("DRAFT_ARCHIVED",409,origin);
  if(!run.external_processing_consent)return failure("CONSENT_REQUIRED",403,origin);
  const admin=createClient(URL,SERVER,{auth:{persistSession:false,autoRefreshToken:false}});
