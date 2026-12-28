@@ -105,3 +105,6 @@
 .ai-learn-approved textarea{width:100%;min-height:85px;resize:vertical;box-sizing:border-box;border:1px solid #cbd9e7;border-radius:8px;padding:10px;font-size:12px;line-height:1.6}
 @media(min-width:1050px){.ai-personal-workspace{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}}
 @media(max-width:600px){.ai-draft-editor>.ai-rich-document{padding:18px 15px;min-height:280px}.ai-legal-eli{grid-template-columns:1fr 1fr}.ai-legal-eli label:first-child{grid-column:span 2}}
+
+.ai-legal-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:600px){.ai-legal-tabs{grid-template-columns:1fr}}
