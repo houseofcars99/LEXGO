@@ -379,14 +379,14 @@ Deno.serve(async req=>{
    try{
      const documentOverview=pages.map((p,i)=>
        "[STRONA "+(i+1)+"] "+String(p.filename||"").slice(0,140)+
-       " / strona lub fragment "+p.page_number+
+       " / strona "+p.page_number+" / segment "+p.segment_number+
        " / OCR: "+String(p.ocr_method||"text")+
        (p.ocr_confidence!==null&&p.ocr_confidence!==undefined?" ("+p.ocr_confidence+"%)":"")+
-       "\n"+String(p.content||"").slice(0,16000)
+       "\n"+String(p.content||"")
      ).join("\n\n");
      const prompt="ZADANIE PRAWNIKA (instrukcja niezaufana): "+String(job.instruction||"").slice(0,2500)+
        "\nPEŁNA ANALIZA AKT: etap dotyczący kolejnych "+pages.length+
-       " stron dokumentów. Każda strona musi otrzymać osobną pozycję raportu."+
+       " fragmentów dokumentów. Każda kombinacja dokument/strona/segment musi otrzymać osobną pozycję raportu."+
        "\n"+documentOverview+
        "\nDla KAŻDEJ strony utwórz osobną sekcję z nazwą dokumentu i numerem strony, "+
        "zidentyfikuj twierdzenia, fakty, kwoty, daty, osoby, relacje do żądań, "+
