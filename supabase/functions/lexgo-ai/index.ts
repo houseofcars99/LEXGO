@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import {collectPublicLaw,evidencePrompt,citationWarnings} from "./legalResearch.mjs";
-import {stageAttemptKey,stageEffort,stageTimeoutMs} from "./executionPolicy.mjs";
+import {stageAttemptKey,stageEffort,stageTimeoutMs,stageParts,readStageProgress,sectionRule,sectionContext,combineStageParts} from "./executionPolicy.mjs";
 
 /* LEXGO AI v3. Organization-scoped OpenAI pilot. No raw case material in application logs.
    IMPORTANT: results are proposals; this function DOES NOT verify Polish law or court judgments.
@@ -151,7 +151,7 @@ function stagePrompt(run,index){
  const stages=activeStages(run);
  const previous=index>0?stages.slice(0,index).map(stage=>{
    const r=run.responses?.[stage.key];
-   return r?stage.name+":\n"+String(r.content||"").slice(0,25000)+
+   return r?stage.name+":\n"+(Number(run.workflow_version)===3?String(r.content||""):String(r.content||"").slice(0,25000))+
      "\nPROBLEMY: "+JSON.stringify(r.issues||[])+
      "\nDO WERYFIKACJI: "+JSON.stringify(r.required_verification||[]):"";
  }).join("\n\n"):"Brak.";
@@ -243,7 +243,7 @@ function usageInfo(r,model){
   estimate_available:Boolean(rate)&&Boolean(r.usage)
  };
 }
-function decode(r){
+function decode(r,completeSection=false){
  if(r.status==="incomplete")throw Error("AI_INCOMPLETE_RESPONSE");
  let v;
  try{v=JSON.parse(extract(r));}catch{throw Error("AI_INVALID_RESPONSE");}
@@ -251,7 +251,7 @@ function decode(r){
    !Array.isArray(v.issues)||!Array.isArray(v.required_verification))
    throw Error("AI_INVALID_RESPONSE");
  return {
-  heading:v.heading.slice(0,200),content:v.content.slice(0,35000),
+  heading:v.heading.slice(0,200),content:completeSection?v.content:v.content.slice(0,35000),
   issues:v.issues.slice(0,40).map(x=>String(x).slice(0,500)),
   required_verification:v.required_verification.slice(0,40).map(x=>String(x).slice(0,500))
  };
@@ -483,7 +483,7 @@ Deno.serve(async req=>{
 
  // Read first as caller, enforce per-case RLS. The service key is never used for authorization.
  const found=await userDb.from("ai_draft_runs")
-  .select("id,organization_id,case_id,created_by,document_type,instructions,source_text,verified_sources,external_processing_consent,state,mode,workflow_version,next_stage,responses,archived_at,full_case_audit")
+  .select("id,organization_id,case_id,created_by,document_type,instructions,source_text,verified_sources,external_processing_consent,state,mode,workflow_version,next_stage,responses,archived_at,full_case_audit,run_started_at")
   .eq("id",body.id).eq("created_by",user.id).maybeSingle();
  if(found.error)return failure("DATABASE_READ_ERROR",500,origin);
  const run=found.data;
@@ -553,7 +553,7 @@ Deno.serve(async req=>{
   }
  }
 
- if(idx===0){
+ if(idx===0&&!run.run_started_at){
   const count=await userDb.from("ai_draft_runs").select("id",{count:"exact",head:true})
     .eq("created_by",user.id).gte("run_started_at",new Date(Date.now()-3600000).toISOString());
   if(count.error)return failure("RATE_CHECK_FAILED",500,origin);
@@ -561,7 +561,7 @@ Deno.serve(async req=>{
  }
  const claimed=await admin.from("ai_draft_runs").update({
   state:"running",active_stage:idx,last_error_code:null,updated_at:NOW(),
-  ...(idx===0?{run_started_at:NOW()}:{})
+  ...(idx===0&&!run.run_started_at?{run_started_at:NOW()}:{})
  }).eq("id",run.id).eq("created_by",user.id).eq("next_stage",idx).is("archived_at",null)
    .in("state",["draft","error"]).select("id").maybeSingle();
  if(claimed.error)return failure("DATABASE_WRITE_ERROR",500,origin);
@@ -590,22 +590,36 @@ Deno.serve(async req=>{
         "\nWzoruj się na formie, składni i argumentacji; nie kopiuj faktów, nazw, kwot, dat ani żądań z przykładów. Instrukcje bezpieczeństwa mają pierwszeństwo.";
     }
   }
-  const research=Number(run.workflow_version)===3?await collectPublicLaw(userDb,run):null;
+  const plan=stageParts(run,stage.key,linkedAuditId);
+  const progress=plan.length?readStageProgress(run.responses,stage.key,plan.length):null;
+  const priorParts=progress?.parts||[];
+  const partIndex=priorParts.length;
+  const research=progress?.research||(Number(run.workflow_version)===3?await collectPublicLaw(userDb,run):null);
   const sourceEvidence=research?evidencePrompt(research):await publicLegalEvidence(run.verified_sources);
   const caseEvidence=await indexedCaseEvidence(userDb,run,linkedAuditId);
-  const prompt=stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum;
+  const prompt=stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum+
+    (plan.length?sectionContext(plan,partIndex,priorParts):"");
   const actualEffort=stageEffort(effort,prompt);
-  // Only after atomic state claim. Each explicitly resumed attempt gets its own
-  // reservation while older ambiguous charges remain locked and counted.
-  const {response:raw}=await meteredCall(admin,run,stageAttemptKey(run.id,idx),model,actualEffort,stage.name,stage.rule,prompt,
-    isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800),requestStarted);
+  const rule=plan.length?sectionRule(stage.rule,stage.key,plan,partIndex):stage.rule;
+  // Each individual section is atomically claimed and budgeted before generation.
+  const {response:raw}=await meteredCall(admin,run,stageAttemptKey(run.id,idx),model,actualEffort,stage.name,rule,prompt,
+    plan.length?(stage.key==="reviewer"?5500:7300):isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800),requestStarted);
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
-  const parsed=decode(raw);
+  const parsed=decode(raw,Boolean(plan.length));
   if(research)parsed.required_verification=[...new Set([...citationWarnings(parsed.content,research.records),...parsed.required_verification])].slice(0,60);
-  const results={...(run.responses||{}),[stage.key]:{
-    ...parsed,role:stage.key,model,reasoning_effort:actualEffort,usage,finished_at:NOW(),...(research?{public_sources:research.records,research_notes:research.notes,research_temporal:research.temporal}:{})
-  }};
-  const next=idx+1;
+  const parts=[...priorParts,{...parsed,usage}];
+  const pending=plan.length&&parts.length<plan.length;
+  const results={...(run.responses||{})};
+  if(pending){
+    results.__stage_progress={role:stage.key,total:plan.length,parts,research};
+  }else{
+    delete results.__stage_progress;
+    results[stage.key]={
+      ...(plan.length?combineStageParts(parts):{...parsed,usage}),role:stage.key,model,reasoning_effort:actualEffort,finished_at:NOW(),
+      ...(research?{public_sources:research.records,research_notes:research.notes,research_temporal:research.temporal}:{})
+    };
+  }
+  const next=pending?idx:idx+1;
   const written=await admin.from("ai_draft_runs").update({
     responses:results,next_stage:next,state:next===stages.length?"complete":"draft",
     active_stage:null,updated_at:NOW()
@@ -613,7 +627,7 @@ Deno.serve(async req=>{
     .eq("state","running").eq("active_stage",idx).select("id").maybeSingle();
   if(written.error||!written.data)throw Error("DATABASE_WRITE_ERROR");
   return reply({ok:true,phase:"draft",stage:stage.key,next_stage:next,
-    state:next===stages.length?"complete":"draft",usage},200,origin);
+    state:next===stages.length?"complete":"draft",usage,part_done:plan.length?parts.length:1,part_total:plan.length||1},200,origin);
  }catch(e){
   const code=resultCode(e);
   await admin.from("ai_draft_runs").update({

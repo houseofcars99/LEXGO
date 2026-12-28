@@ -39,7 +39,7 @@ const ISSUES={
   AI_INSUFFICIENT_QUOTA:'Brak środków na koncie OpenAI API — doładuj konto API.',
   AI_PROVIDER_BAD_REQUEST:'Dostawca odrzucił żądanie. Sprawdź model i uprawnienia.',
   AI_MODEL_UNAVAILABLE:'Wybrany model nie jest dostępny dla tego projektu API.',
-  AI_INCOMPLETE_RESPONSE:'Odpowiedź modelu nie została ukończona w limicie tokenów.',
+  AI_INCOMPLETE_RESPONSE:'Model nie ukończył bieżącej części w limicie tokenów. Zapisane wcześniejsze części i audyt pozostają dostępne. Wznów tylko niedokończoną część.',
   AI_USAGE_WRITE_FAILED:'Nie udało się zapisać danych o zużyciu tokenów.',
   REVISION_HOURLY_LIMIT:'Limit bezpieczeństwa: 10 poprawek fragmentów na godzinę.',
   INVALID_REVISION_REQUEST:'Wklej dokładny fragment oryginału (30–3000 znaków) i instrukcję poprawki.',
@@ -244,7 +244,8 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               if(response.audit){setAudit({...response.audit,runId:current.id});setMessage('Audyt akt: '+response.audit.done+'/'+response.audit.total+' segmentów. Koszt zapisanych partii: '+money(response.audit.cost));}
             }else{
               setDetail(response.stage||'drafter');
-              setMessage('Zakończono etap: '+(stages.find(s=>s.id===response.stage)?.label||response.stage)+'.');
+              const label=stages.find(s=>s.id===response.stage)?.label||response.stage;
+              setMessage(response.part_done<response.part_total?label+' — zapisano część '+response.part_done+'/'+response.part_total+'.': 'Zakończono etap: '+label+'.');
               await reload();await refreshUsage();
             }
             await refreshBudget();
@@ -285,6 +286,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     catch{setError('Nie udało się skopiować. Skorzystaj z eksportu TXT.');}
   }
   const stageResults=current?.responses||{};
+  const stageProgress=stageResults.__stage_progress;
   const nextIdx=current?.next_stage??0;
   async function saveContext(){
     if(!canManage||busy||!selectedCase)return;
@@ -417,7 +419,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             return <button className={'ai-step '+(detail===a.id?'selected':'')} key={a.id}
               onClick={()=>setDetail(a.id)} disabled={i>nextIdx&&!finished}>
               <span className={finished?'ai-status done':'ai-status'}>{finished?<CheckCircle2 size={17}/>:i+1}</span>
-              <span><b>{a.label}</b><small>{finished?'Gotowe — zobacz wynik':i===nextIdx?'Następny etap':'Oczekuje'}</small></span>
+              <span><b>{a.label}</b><small>{finished?'Gotowe — zobacz wynik':i===nextIdx?(stageProgress?.role===a.id?'Zapisano '+stageProgress.parts.length+'/'+stageProgress.total+' części':'Następny etap'):'Oczekuje'}</small></span>
             </button>;
           })}</div>
           {current.state!=='complete'&&<button className="lx-btn primary ai-runbutton" disabled={busy||importPending||!config.configured||!budgetReady||current.state==='running'} onClick={next}>
@@ -462,7 +464,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               </div>}
               {stageResults[detail].issues?.length>0&&<div className="ai-issues"><b>Uwagi i ryzyka</b>{stageResults[detail].issues.map((issue,i)=><p key={i}>• {issue}</p>)}</div>}
               {stageResults[detail].required_verification?.length>0&&<div className="ai-issues"><b>Do weryfikacji przez prawnika</b>{stageResults[detail].required_verification.map((issue,i)=><p key={i}>• {issue}</p>)}</div>}
-            </>:<p className="ai-empty">Agent nie został jeszcze uruchomiony.</p>}
+            </>:stageProgress?.role===detail?<><p>Robocze części zapisane: {stageProgress.parts.length}/{stageProgress.total}. Etap nie jest jeszcze ukończony.</p>{stageProgress.parts.map((part,i)=><div key={i}><h4>Część {i+1} · {part.heading}</h4><pre>{part.content}</pre></div>)}</>:<p className="ai-empty">Brak zapisanego wyniku etapu.</p>}
           </div>
           <div className="ai-costbox">
             <b>Zużycie opracowania: {money(thisRunUsage.usd+(audit?.runId===current.id?audit.cost:0))}</b>
