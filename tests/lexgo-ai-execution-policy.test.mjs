@@ -67,3 +67,17 @@ test('backend persists section atomically without advancing stage before final p
  assert.match(s,/responses:results,next_stage:next/);
  assert.match(s,/delete results\.__stage_progress/);
 });
+
+import {canRecoverStage} from '../supabase/functions/lexgo-ai/executionPolicy.mjs';
+test('only a stale running stage can be unlocked; no financial operations',()=>{
+ const run={state:'running',active_stage:1,next_stage:1,updated_at:new Date(1000).toISOString()};
+ assert.equal(canRecoverStage(run,600999),false);
+ assert.equal(canRecoverStage(run,601000),true);
+ assert.equal(canRecoverStage({...run,state:'draft'},700000),false);
+ assert.equal(canRecoverStage({...run,active_stage:0},700000),false);
+ const s=readFileSync(new URL('../supabase/functions/lexgo-ai/index.ts',import.meta.url),'utf8');
+ const branch=s.slice(s.indexOf('if(body.action==="recover-stage")'),s.indexOf('if(body.action==="revise")'));
+ assert.match(branch,/eq\("updated_at",run.updated_at\)/);
+ assert.match(branch,/eq\("organization_id",run.organization_id\)/);
+ assert.doesNotMatch(branch,/meteredCall|ai_budget_|responses:/);
+});

@@ -152,3 +152,19 @@ test('incremental amendment scan preserves prior evidence and does not invent co
  assert.equal(next.transitions[0].fromPage,1);assert.equal(next.changes[0].fromPage,5);
  assert.equal(next.changes[0].replacementText,'Art. 730¹. Nowa treść.');
 });
+
+import {collectFollowupLaw} from '../supabase/functions/lexgo-ai/legalResearch.mjs';
+test('long follow-up preserves extracted evidence and checks additional metadata locally without PDF or remote searches',async()=>{
+ const original=globalThis.fetch;
+ globalThis.fetch=async()=>{throw Error('NO_REMOTE_RESEARCH');};
+ const row={id:'ELI:DU/2026/468',source:'ELI',title:'Obwieszczenie w sprawie ogłoszenia jednolitego tekstu ustawy - Kodeks postępowania cywilnego',published_date:'2026-04-07',last_checked_at:'2026-12-01'};
+ const db={from:()=>({select(){return this},eq(){return this},ilike(){return this},order(){return this},async limit(){return {data:[row]}},async maybeSingle(){return {data:row}}})};
+ const saved={kind:'ELI',id:'DU/2026/795',title:'Kodeks cywilny',level:'text',excerpts:[{article:'471',text:'Przykład testowy'}]};
+ try{
+  const result=await collectFollowupLaw(db,{instructions:'art. 471 k.c., art. 730¹ k.p.c.',responses:{drafter:{content:'art. 730¹ k.p.c.',public_sources:[saved]}}});
+  assert.deepEqual(result.records[0],saved);
+  assert.equal(result.records[1].level,'metadata');assert.deepEqual(result.records[1].excerpts,[]);
+  assert.match(result.notes.join(' '),/Nie wykonywano ponownego pełnego odczytu/);
+  assert.match(citationWarnings('art. 730¹ k.p.c.',result.records).join(' '),/730\^1/);
+ }finally{globalThis.fetch=original;}
+});

@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
-import {collectPublicLaw,evidencePrompt,citationWarnings} from "./legalResearch.mjs";
-import {stageAttemptKey,stageEffort,stageTimeoutMs,stageParts,readStageProgress,sectionRule,sectionContext,combineStageParts} from "./executionPolicy.mjs";
+import {collectPublicLaw,collectFollowupLaw,evidencePrompt,citationWarnings} from "./legalResearch.mjs";
+import {stageAttemptKey,stageEffort,stageTimeoutMs,stageParts,readStageProgress,sectionRule,sectionContext,combineStageParts,canRecoverStage} from "./executionPolicy.mjs";
 
 /* LEXGO AI v3. Organization-scoped OpenAI pilot. No raw case material in application logs.
    IMPORTANT: results are proposals; this function DOES NOT verify Polish law or court judgments.
@@ -477,13 +477,13 @@ Deno.serve(async req=>{
    if(auditResult.data.draft_run_id)return failure("AUDIT_LINKED_TO_RUN",409,origin);
    return processAuditBatch(userDb,auditResult.data,user.id,origin);
  }
- if(!["run-stage","revise"].includes(body?.action))return failure("BAD_ACTION",400,origin);
+ if(!["run-stage","revise","recover-stage"].includes(body?.action))return failure("BAD_ACTION",400,origin);
  if(!ENABLED)return failure("AI_PRIVATE_RUNTIME_REQUIRED",503,origin);
  if(!uuid(body.id))return failure("INVALID_RUN_ID",400,origin);
 
  // Read first as caller, enforce per-case RLS. The service key is never used for authorization.
  const found=await userDb.from("ai_draft_runs")
-  .select("id,organization_id,case_id,created_by,document_type,instructions,source_text,verified_sources,external_processing_consent,state,mode,workflow_version,next_stage,responses,archived_at,full_case_audit,run_started_at")
+  .select("id,organization_id,case_id,created_by,document_type,instructions,source_text,verified_sources,external_processing_consent,state,mode,workflow_version,next_stage,responses,archived_at,full_case_audit,run_started_at,updated_at,active_stage")
   .eq("id",body.id).eq("created_by",user.id).maybeSingle();
  if(found.error)return failure("DATABASE_READ_ERROR",500,origin);
  const run=found.data;
@@ -493,6 +493,17 @@ Deno.serve(async req=>{
  if(!run.external_processing_consent)return failure("CONSENT_REQUIRED",403,origin);
  const admin=createClient(URL,SERVER,{auth:{persistSession:false,autoRefreshToken:false}});
 
+ if(body.action==="recover-stage"){
+  if(!canRecoverStage(run))return failure("AI_STAGE_RECOVERY_WAIT",409,origin);
+  // Only release the stale run lock, never release or modify a financial reservation.
+  // The maximum Edge worker lifetime has already elapsed.
+  const recovered=await admin.from("ai_draft_runs").update({state:"error",active_stage:null,last_error_code:"AI_WORKER_INTERRUPTED",updated_at:NOW()})
+   .eq("id",run.id).eq("organization_id",run.organization_id).eq("created_by",user.id)
+   .eq("state","running").eq("next_stage",run.next_stage).eq("active_stage",run.active_stage).eq("updated_at",run.updated_at)
+   .is("archived_at",null).select("id").maybeSingle();
+  if(recovered.error||!recovered.data)return failure("AI_STAGE_RECOVERY_CONFLICT",409,origin);
+  return reply({ok:true,state:"error",next_stage:run.next_stage},200,origin);
+ }
  if(body.action==="revise"){
   if(run.state!=="complete")return failure("DRAFT_NOT_COMPLETE",409,origin);
   const draft=String(run.responses?.editor?.content||run.responses?.drafter?.content||"");
@@ -594,7 +605,7 @@ Deno.serve(async req=>{
   const progress=plan.length?readStageProgress(run.responses,stage.key,plan.length):null;
   const priorParts=progress?.parts||[];
   const partIndex=priorParts.length;
-  const research=progress?.research||(Number(run.workflow_version)===3?await collectPublicLaw(userDb,run):null);
+  const research=progress?.research||(Number(run.workflow_version)===3?(plan.length&&idx>0?await collectFollowupLaw(userDb,run):await collectPublicLaw(userDb,run)):null);
   const sourceEvidence=research?evidencePrompt(research):await publicLegalEvidence(run.verified_sources);
   const caseEvidence=await indexedCaseEvidence(userDb,run,linkedAuditId);
   const prompt=stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum+

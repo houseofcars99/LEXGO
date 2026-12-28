@@ -49,6 +49,9 @@ const ISSUES={
   AI_INVALID_RESPONSE:'Agent zwrócił nieprawidłową strukturę danych. Możesz ponowić ten etap.',
   AI_TIMEOUT:'Przekroczono limit czasu odpowiedzi OpenAI. Audyt pozostaje zapisany. Poprzednia próba może być płatna i jej rezerwacja pozostanie zablokowana do rozliczenia. Wznów etap, jeśli chcesz podjąć kolejną próbę.',
   NOT_FOUND_OR_FORBIDDEN:'Brak dostępu do wskazanego opracowania.',
+  AI_WORKER_INTERRUPTED:'Serwer przerwał etap. Zapisane wyniki pozostają dostępne. Wznów pracę; ewentualna wcześniejsza rezerwacja pozostaje do rozliczenia.',
+  AI_STAGE_RECOVERY_WAIT:'Etap może nadal działać. Blokadę można bezpiecznie zdjąć po 10 minutach od rozpoczęcia.',
+  AI_STAGE_RECOVERY_CONFLICT:'Stan opracowania uległ zmianie. Odśwież i sprawdź postęp.',
   ALREADY_RUNNING:'Ten etap już jest wykonywany.',
   AUTH_REQUIRED:'Sesja wygasła. Zaloguj się ponownie.'
 };
@@ -60,6 +63,8 @@ async function invoke(db,body){
   if(error||!data?.ok){
     let code=data?.error;
     if(!code&&error?.context?.json){try{code=(await error.context.json()).error;}catch{}}
+    const status=error?.context?.status;
+    if(status===546)code='AI_WORKER_INTERRUPTED';
     throw Error(ISSUES[code]||code||error?.message||'Nie można połączyć się z serwerem AI.');
   }
   return data;
@@ -152,7 +157,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setFetching(true);
     try{
       const res=await db.from('ai_draft_runs').select(
-        'id,organization_id,case_id,created_by,document_type,instructions,mode,workflow_version,full_case_audit,created_at,state,next_stage,active_stage,responses,last_error_code'
+        'id,organization_id,case_id,created_by,document_type,instructions,mode,workflow_version,full_case_audit,created_at,updated_at,state,next_stage,active_stage,responses,last_error_code'
       ).eq('organization_id',orgId).eq('case_id',selectedCase).is('archived_at',null)
         .order('created_at',{ascending:false}).limit(50);
       if(res.error)throw res.error;
@@ -262,6 +267,13 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       setMessage(names(idx,current)+' zakończył pracę. Szacunkowy koszt etapu: '+money(response.usage?.estimated_cost_usd)+'.');
     }catch(e){setError(e.message||'Nie udało się uruchomić agenta.');await reload();await refreshUsage();await refreshBudget();}
     finally{flowContinue.current=false;setFlowRunning(false);setBusy(false);}
+  }
+  async function recoverStage(){
+    if(!current||busy)return;
+    setBusy(true);setError('');setMessage('');
+    try{await invoke(db,{action:'recover-stage',id:current.id});setMessage('Odblokowano przerwany etap. Zapisane wyniki są dostępne. Wznów analizę ręcznie.');}
+    catch(e){setError(e.message||'Nie udało się odblokować etapu.');}
+    finally{await reload();await refreshBudget();setBusy(false);}
   }
   async function setArchived(id,archive){
     if(!id||busy)return;
@@ -426,6 +438,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             {busy?<LoaderCircle size={17}/>:<BrainCircuit size={17}/>}
             {busy?'Praca w toku…':current.full_case_audit?(audit?.runId===current.id||nextIdx>0?'Wznów analizę i przygotowanie pisma':'Uruchom analizę i przygotowanie pisma'):current.state==='error'?'Ponów: '+names(nextIdx,current):'Uruchom: '+names(nextIdx,current)}
           </button>}
+          {current.state==='running'&&!flowRunning&&!busy&&<button type="button" className="lx-btn" onClick={recoverStage}>Odblokuj przerwany etap (po 10 minutach)</button>}
           {flowRunning&&<button type="button" className="lx-btn" onClick={()=>{flowContinue.current=false;setMessage("Zatrzymanie po zakończeniu bieżącego wywołania…");}}>Wstrzymaj po obecnym etapie</button>}
           {current.last_error_code&&<p className="lx-error">{ISSUES[current.last_error_code]||current.last_error_code}</p>}
           <div className="ai-output">

@@ -52,3 +52,10 @@ export function combineStageParts(parts){
  required_verification:[...new Set(parts.flatMap(p=>p.required_verification||[]))],
  usage:{input_tokens:sum("input_tokens"),cached_input_tokens:sum("cached_input_tokens"),output_tokens:sum("output_tokens"),reasoning_tokens:sum("reasoning_tokens"),estimated_cost_usd:Math.round(sum("estimated_cost_usd")*1e6)/1e6,estimate_available:parts.every(p=>p.usage?.estimate_available)}};
 }
+
+// Supabase's documented maximum worker lifetime is 400 seconds. Wait ten
+// minutes before releasing a stale run lock; the user must explicitly resume.
+export function canRecoverStage(run,now=Date.now()){
+ const updated=Date.parse(run?.updated_at||"");
+ return run?.state==="running"&&Number.isInteger(run.active_stage)&&run.active_stage===run.next_stage&&Number.isFinite(updated)&&now-updated>=600000;
+}
