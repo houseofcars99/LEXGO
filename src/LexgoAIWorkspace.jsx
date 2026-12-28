@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save, Archive, RotateCcw } from 'lucide-react';
-import {stagesFor,MODES,summaryUsage,patchDraft,draftExport,finalDraft,runIntegratedWorkflow} from './aiWorkflow.mjs';
+import {stagesFor,MODES,summaryUsage,patchDraft,documentExport,reviewExport,finalDraft,runIntegratedWorkflow} from './aiWorkflow.mjs';
 import './lexgoAI.css';
 import AiDraftEditor from './AiDraftEditor.jsx';
 import AiDocumentImporter from './AiDocumentImporter.jsx';
@@ -76,13 +76,6 @@ function exportText(text,filename){
   const link=document.createElement('a');
   link.href=url;link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),5000);
-}
-function plainText(run) {
-  const header='LEXGO AI — PROJEKT ROBOCZY DO WERYFIKACJI PRZEZ PRAWNIKA\n\n';
-  const main=finalDraft(run)||'Nie utworzono jeszcze projektu.';
-  const check=run.responses?.reviewer;
-  return header+main+(check?'\n\n=== KONTROLA JAKOŚCI ===\n'+check.content+
-    '\n\nSPRAWY DO WERYFIKACJI:\n'+check.required_verification.map(x=>'- '+x).join('\n'):'');
 }
 export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}){
   const [selectedCase,setSelectedCase]=useState('');
@@ -250,7 +243,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             }else{
               setDetail(response.stage||'drafter');
               const label=stages.find(s=>s.id===response.stage)?.label||response.stage;
-              setMessage(response.part_done<response.part_total?label+' — zapisano część '+response.part_done+'/'+response.part_total+'.': 'Zakończono etap: '+label+'.');
+              setMessage(response.research_in_progress?'Kwerenda publicznych źródeł — '+label+'.':response.research_ready?'Zapisano kwerendę źródeł — '+label+'.':response.part_done<response.part_total?label+' — zapisano część '+response.part_done+'/'+response.part_total+'.': 'Zakończono etap: '+label+'.');
               await reload();await refreshUsage();
             }
             await refreshBudget();
@@ -294,7 +287,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   }
   async function copyText(){
     if(!current)return;
-    try{await navigator.clipboard.writeText(draftExport(current,applied));setMessage('Projekt skopiowano do schowka.');}
+    try{await navigator.clipboard.writeText(documentExport(current,applied));setMessage('Projekt skopiowano do schowka.');}
     catch{setError('Nie udało się skopiować. Skorzystaj z eksportu TXT.');}
   }
   const stageResults=current?.responses||{};
@@ -507,7 +500,8 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             </div>}
             <div className="ai-export">
               <button className="lx-btn" onClick={copyText}><Copy size={15}/> Kopiuj projekt</button>
-              <button className="lx-btn" onClick={()=>exportText(draftExport(current,applied),'lexgo-projekt-pisma.txt')}><FileDown size={15}/> Eksport TXT</button>
+              <button className="lx-btn" onClick={()=>exportText(documentExport(current,applied),'lexgo-projekt-pisma.txt')}><FileDown size={15}/> Eksport pisma TXT</button>
+              <button className="lx-btn" onClick={()=>exportText(reviewExport(current,applied),'lexgo-raport-wewnetrzny.txt')}><FileDown size={15}/> Raport wewnętrzny TXT</button>
             </div>
           </>}
         </>}
