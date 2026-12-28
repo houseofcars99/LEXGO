@@ -94,6 +94,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const [editNote,setEditNote]=useState('');
   const [fetching,setFetching]=useState(false);
   const [importNotice,setImportNotice]=useState('');
+  const [indexedCount,setIndexedCount]=useState(0);
   const current=useMemo(()=>runs.find(r=>r.id===active),[runs,active]);
   const chosenCase=cases.find(c=>c.id===selectedCase);
   const stages=stagesFor(current);
@@ -155,6 +156,13 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     if(e){setError('Nie można odczytać poprawek: '+e.message);return;}
     setRevisions(data||[]);
   }
+  useEffect(()=>{
+    let valid=true;setIndexedCount(0);
+    if(orgId&&selectedCase)db.from('ai_case_source_documents').select('id',{count:'exact',head:true})
+      .eq('organization_id',orgId).eq('case_id',selectedCase).eq('state','ready')
+      .then(({count,error:e})=>{if(valid&&!e)setIndexedCount(count||0)});
+    return()=>{valid=false};
+  },[db,orgId,selectedCase]);
   useEffect(()=>{setError('');setMessage('');setRuns([]);setActive('');setContextText('');setContextSources('');setContextReady(false);reload();refreshUsage();
     let valid=true;
     if(orgId&&selectedCase)db.from('ai_case_context').select('context_text,cited_sources').eq('organization_id',orgId).eq('case_id',selectedCase).maybeSingle().then(({data})=>{if(valid){setContextText(data?.context_text||'');setContextSources(data?.cited_sources||'');setContextReady(!!data);}});
@@ -166,14 +174,16 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     setError('');setMessage('');
     if(!chosenCase||!config.configured||!budgetReady||busy)return;
     if(!consent){setError('Wymagana jest świadoma zgoda na przesłanie podanego materiału do zewnętrznego API.');return;}
-    if(instructions.trim().length<10||source.trim().length<30){
+    if(instructions.trim().length<10||(source.trim().length<30&&indexedCount===0)){
       setError('Podaj instrukcję (min. 10 znaków) i opis materiału (min. 30 znaków).');return;
     }
     setBusy(true);
     try{
+      const sourceContent=source.trim().length>=30?source.trim():
+        'W sprawie znajdują się zaindeksowane dokumenty. Przeanalizuj dokumenty i wyszukaj fragmenty odpowiadające celowi wskazanemu w instrukcji.';
       const res=await db.from('ai_draft_runs').insert({
         organization_id:orgId,case_id:selectedCase,created_by:userId,
-        workflow_version:2,mode,document_type:kind,instructions:instructions.trim(),source_text:source.trim(),
+        workflow_version:2,mode,document_type:kind,instructions:instructions.trim(),source_text:sourceContent,
         verified_sources:providedRefs.trim(),external_processing_consent:true
       }).select('id').single();
       if(res.error)throw res.error;
@@ -267,15 +277,15 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           <div className="ai-modes">{MODES.map(m=><button type="button" className={"ai-mode "+(mode===m.id?"selected":"")} key={m.id} onClick={()=>setMode(m.id)}><b>{m.title}</b><small>{m.subtitle}</small></button>)}</div>
           <label>Cel i instrukcje<textarea rows={3} maxLength={3000} value={instructions} onChange={e=>setInstructions(e.target.value)}
             placeholder="Np. sporządź zażalenie na postanowienie o zabezpieczeniu, wskaż brak uprawdopodobnienia roszczenia…" required/></label>
-          <label>Stan faktyczny i materiał testowy<textarea rows={10} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
-            placeholder="Wklej fikcyjne fakty, opis dowodów i żądania albo wczytaj pozew i załączniki poniżej." required/></label>
-          <AiDocumentImporter existingLength={source.length} disabled={busy} onExtract={text=>{
-            const combined=[source.trim(),text.trim()].filter(Boolean).join('\n\n');
-            const trimmed=combined.slice(0,120000);
-            setSource(trimmed);
-            setImportNotice('Dodano treść plików do materiału. Sprawdź ją przed zatwierdzeniem projektu.'+
-              (combined.length>120000?' Przekroczono limit 120 000 znaków; końcówkę pominięto.':''));
-          }}/>
+          <label>Dodatkowe fakty i instrukcje (opcjonalnie, jeśli zaindeksowano dokumenty)<textarea rows={7} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
+            placeholder="Wklej dodatkowe ustalenia, stanowisko klienta lub istotne informacje niewynikające z dokumentów. Akta indeksowane są oddzielnie poniżej."/></label>
+          <AiDocumentImporter db={db} orgId={orgId} caseId={selectedCase}
+            disabled={busy} onIndexed={async()=>{
+              const result=await db.from('ai_case_source_documents').select('id',{count:'exact',head:true})
+                .eq('organization_id',orgId).eq('case_id',selectedCase).eq('state','ready');
+              setIndexedCount(result.count||0);
+              setImportNotice('Indeks akt został zaktualizowany. Agent wyszuka odpowiednie strony do opracowania.');
+            }}/>
           {importNotice&&<p className="ai-importer-note" role="status">{importNotice}</p>}
           <label>Podane źródła prawne (opcjonalnie; niezweryfikowane)<textarea rows={2} maxLength={4000} value={providedRefs} onChange={e=>setProvidedRefs(e.target.value)}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
