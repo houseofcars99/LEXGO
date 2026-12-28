@@ -51,6 +51,25 @@ export function patchDraft(draft,revisions=[]){
  }
  return {text,applied,skipped};
 }
+// Keep court-facing text and the internal quality report separate. Existing
+// combined export remains available for compatibility with archived workflows.
+export function documentExport(run,revisions=[]){
+ return patchDraft(finalDraft(run),revisions).text;
+}
+export function reviewExport(run,revisions=[]){
+ const stages=['drafter','reviewer','editor'].filter(key=>run?.responses?.[key]);
+ const amended=patchDraft(finalDraft(run),revisions);
+ return ['LEXGO AI — RAPORT WEWNĘTRZNY, NIE JEST CZĘŚCIĄ PISMA',
+  ...stages.map(key=>{
+   const r=run.responses[key];
+   const notes=[...new Set([...(r.issues||[]),...(r.required_verification||[]),...(r.research_notes||[])])];
+   const sources=(r.public_sources||[]).map(x=>[x.title,x.url,x.level==='text'?'odczytane fragmenty':'metadane',x.note].filter(Boolean).join(' — '));
+   return key.toUpperCase()+'\n'+(key==='reviewer'?String(r.content||'')+'\n':'')+[...notes,...sources].map(x=>'- '+x).join('\n');
+  }),
+  ...(amended.applied.length?['Po zmianie fragmentów wymagana ponowna kontrola.']:[]),
+  'Projekt i źródła wymagają kontroli prawnika przed wykorzystaniem.'
+ ].join('\n\n');
+}
 export function draftExport(run,revisions=[]){
  const base=finalDraft(run);
  const amended=patchDraft(base,revisions);
@@ -73,7 +92,7 @@ export function draftExport(run,revisions=[]){
 
 // Each request completes and persists exactly one batch/stage. A pause never
 // cancels an already metered request; resumption asks the server for the next step.
-export async function runIntegratedWorkflow({invokeNext,onStep=()=>{},shouldContinue=()=>true,maxSteps=60}){
+export async function runIntegratedWorkflow({invokeNext,onStep=()=>{},shouldContinue=()=>true,maxSteps=120}){
  for(let i=0;i<maxSteps;i++){
   if(!shouldContinue())return {state:'paused',steps:i};
   const result=await invokeNext();
