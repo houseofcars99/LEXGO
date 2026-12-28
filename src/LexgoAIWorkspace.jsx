@@ -4,6 +4,7 @@ import {stagesFor,MODES,summaryUsage,patchDraft,draftExport} from './aiWorkflow.
 import './lexgoAI.css';
 import AiDraftEditor from './AiDraftEditor.jsx';
 import AiDocumentImporter from './AiDocumentImporter.jsx';
+import AiFullCaseAudit from './AiFullCaseAudit.jsx';
 import LegalResearchPanel from './LegalResearchPanel.jsx';
 
 const AGENTS=[
@@ -245,7 +246,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     </div>
     <div className="ai-warning"><AlertTriangle size={19}/>
       <div><b>Wersja Alpha — wyłącznie fikcyjne kazusy.</b>
-        <div>Nie umieszczaj rzeczywistych akt ani danych klientów. Dokumenty ze spraw nie są automatycznie przekazywane do AI. Research prawny nie jest jeszcze połączony z ELI, SAOS ani bazami orzeczeń; nie traktuj wygenerowanych źródeł jako zweryfikowanych.</div>
+        <div>Nie umieszczaj rzeczywistych, niezanonimizowanych akt ani danych klientów przed audytem poufności. Przekazywanie materiału do AI wymaga zgody użytkownika. ELI i SAOS udostępniają wyszukiwanie i sprawdzanie metadanych. Nie traktuj cytowań jako merytorycznie zweryfikowanych bez przeczytania źródła.</div>
       </div></div>
     <div className="ai-flow ai-flow-v2">
       <div className="ai-agent"><PenLine size={20}/><b>Legal Expert</b><small>Analiza prawna i przygotowanie projektu</small></div>
@@ -295,6 +296,8 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
         </form>
+        <AiFullCaseAudit db={db} orgId={orgId} caseId={selectedCase}
+          budgetReady={budgetReady} onBudgetChange={refreshBudget}/>
         <LegalResearchPanel db={db} orgId={orgId} run={current} onAddSource={reference=>{
           setProvidedRefs(old=>old.includes(reference)?old:[old,reference].filter(Boolean).join('\n').slice(0,4000));
           setMessage('Dodano źródło do pola materiału referencyjnego. Zweryfikuj samodzielnie jego treść i aktualność.');
