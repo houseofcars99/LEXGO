@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 import {collectPublicLaw,evidencePrompt,citationWarnings} from "./legalResearch.mjs";
+import {stageAttemptKey,stageEffort,stageTimeoutMs} from "./executionPolicy.mjs";
 
 /* LEXGO AI v3. Organization-scoped OpenAI pilot. No raw case material in application logs.
    IMPORTANT: results are proposals; this function DOES NOT verify Polish law or court judgments.
@@ -255,9 +256,9 @@ function decode(r){
   required_verification:v.required_verification.slice(0,40).map(x=>String(x).slice(0,500))
  };
 }
-async function providerCall(model,effort,roleName,rule,prompt,maxTokens){
+async function providerCall(model,effort,roleName,rule,prompt,maxTokens,timeoutMs=85000){
  const ctrl=new AbortController();
- const timeout=setTimeout(()=>ctrl.abort(),85000);
+ const timeout=setTimeout(()=>ctrl.abort(),timeoutMs);
  try{
   const http=await fetch("https://api.openai.com/v1/responses",{
    method:"POST",signal:ctrl.signal,
@@ -299,8 +300,9 @@ function resultCode(error){return /^[A-Z_]{3,48}$/.test(error?.message||"")?erro
  * Reservations are locked per organization by SQL. No end-user RPC can credit wallets.
  * For uncertain network outcomes, hold the reservation for operator reconciliation.
  */
-async function meteredCall(admin,run,operation,model,effort,roleName,rule,prompt,maxTokens){
+async function meteredCall(admin,run,operation,model,effort,roleName,rule,prompt,maxTokens,requestStarted=null){
  if(!pilotEnabled(run.organization_id))throw Error("AI_PRIVATE_RUNTIME_REQUIRED");
+ if(requestStarted!==null&&stageTimeoutMs(requestStarted)<15000)throw Error("AI_STAGE_DEADLINE");
  const tariff=PRICING[model];
  if(!tariff)throw Error("AI_PRICING_UNAVAILABLE");
  const bytes=new TextEncoder().encode(SYSTEM+"\nROLA: "+roleName+"\n"+rule+"\n"+prompt).length;
@@ -315,11 +317,13 @@ async function meteredCall(admin,run,operation,model,effort,roleName,rule,prompt
    p_org:run.organization_id,p_reservation:reservationId,
    p_operation:operation,p_amount:reserveMicro
  });
- if(booked.error)throw Error("AI_BUDGET_CHECK_FAILED");
+ if(booked.error)throw Error(booked.error.code==="23505"?"AI_RESERVATION_ACTIVE":"AI_BUDGET_CHECK_FAILED");
  if(booked.data!==true)throw Error("AI_BUDGET_EXHAUSTED");
  let providerReturned=false,settled=false;
  try{
-   const response=await providerCall(model,effort,roleName,rule,prompt,maxTokens);
+   const timeoutMs=requestStarted===null?85000:stageTimeoutMs(requestStarted);
+   if(timeoutMs<15000)throw Error("AI_STAGE_DEADLINE");
+   const response=await providerCall(model,effort,roleName,rule,prompt,maxTokens,timeoutMs);
    providerReturned=true;
    const usage=usageInfo(response,model);
    if(!usage.estimate_available)throw Error("AI_USAGE_UNVERIFIED");
@@ -334,11 +338,11 @@ async function meteredCall(admin,run,operation,model,effort,roleName,rule,prompt
      // A definite provider rejection occurred BEFORE any generation.
      const definitelyUncharged=!providerReturned&&[
        "AI_PROVIDER_AUTH","AI_MODEL_UNAVAILABLE","AI_PROVIDER_BAD_REQUEST",
-       "AI_INSUFFICIENT_QUOTA","AI_RATE_LIMIT"
+       "AI_INSUFFICIENT_QUOTA","AI_RATE_LIMIT","AI_STAGE_DEADLINE"
      ].includes(code);
      const action=definitelyUncharged?"ai_budget_cancel":"ai_budget_mark_uncertain";
      const reconciled=await admin.rpc(action,{p_reservation:reservationId});
-     if(reconciled.error)throw Error("AI_BUDGET_RECONCILIATION_REQUIRED");
+     if(reconciled.error||reconciled.data!==true)throw Error("AI_BUDGET_RECONCILIATION_REQUIRED");
    }
    throw err;
  }
@@ -416,6 +420,7 @@ async function processAuditBatch(userDb,job,userId,origin,integrated=false){
 }
 
 Deno.serve(async req=>{
+ const requestStarted=Date.now();
  const origin=req.headers.get("Origin")||"";
  if(!ORIGINS.includes(origin))return failure("ORIGIN_FORBIDDEN",403,"null");
  if(req.method==="OPTIONS")return reply({ok:true},200,origin);
@@ -588,13 +593,17 @@ Deno.serve(async req=>{
   const research=Number(run.workflow_version)===3?await collectPublicLaw(userDb,run):null;
   const sourceEvidence=research?evidencePrompt(research):await publicLegalEvidence(run.verified_sources);
   const caseEvidence=await indexedCaseEvidence(userDb,run,linkedAuditId);
-  const {response:raw}=await meteredCall(admin,run,"stage:"+run.id+":"+idx,model,effort,stage.name,stage.rule,stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum,
-    isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800));
+  const prompt=stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum;
+  const actualEffort=stageEffort(effort,prompt);
+  // Only after atomic state claim. Each explicitly resumed attempt gets its own
+  // reservation while older ambiguous charges remain locked and counted.
+  const {response:raw}=await meteredCall(admin,run,stageAttemptKey(run.id,idx),model,actualEffort,stage.name,stage.rule,prompt,
+    isLegacy(run)?5000:(run.mode==="deep"?7300:run.mode==="standard"?5900:3800),requestStarted);
   const usage=await storeUsage(admin,run,user.id,stage.key,model,raw);
   const parsed=decode(raw);
   if(research)parsed.required_verification=[...new Set([...citationWarnings(parsed.content,research.records),...parsed.required_verification])].slice(0,60);
   const results={...(run.responses||{}),[stage.key]:{
-    ...parsed,role:stage.key,model,usage,finished_at:NOW(),...(research?{public_sources:research.records,research_notes:research.notes,research_temporal:research.temporal}:{})
+    ...parsed,role:stage.key,model,reasoning_effort:actualEffort,usage,finished_at:NOW(),...(research?{public_sources:research.records,research_notes:research.notes,research_temporal:research.temporal}:{})
   }};
   const next=idx+1;
   const written=await admin.from("ai_draft_runs").update({
