@@ -1,7 +1,7 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {FileText,Upload,AlertTriangle,CheckCircle2,LoaderCircle,Trash2} from 'lucide-react';
 
-const allowed=file=>/\.(pdf|docx)$/i.test(file.name);
+import {openPdfDocument,acceptedDocument,documentKey,mergeDocumentSelection} from './aiPdfImport.mjs';
 const tidy=text=>String(text||'').replace(/\u0000/g,'').replace(/[ \t]+/g,' ').replace(/\n{4,}/g,'\n\n\n');
 const errorText=e=>String(e?.message||e||'Nieznany błąd').slice(0,350);
 
@@ -9,13 +9,7 @@ const errorText=e=>String(e?.message||e||'Nieznany błąd').slice(0,350);
  * All OCR worker, core and language assets are hosted on the lexGO origin.
  * A single worker is reused for every scanned page of the uploaded document.
  */
-async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
- const pdfjs=await import('pdfjs-dist');
- const workerScript=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
- pdfjs.GlobalWorkerOptions.workerSrc=workerScript;
- const raw=new Uint8Array(await file.arrayBuffer());
- const task=pdfjs.getDocument({data:raw,useSystemFonts:true,isEvalSupported:false});
- const pdf=await task.promise;
+async function extractPdf(pdf,onProgress,onPages,{ocrEnabled=true}={}){
  let ocrWorker=null,ocrPages=0,unreadable=0,lowConfidence=0,ocrFailure=null;
  try{
   let batch=[];
@@ -53,7 +47,7 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
      if(!ctx)throw Error('Nie można uruchomić OCR: brak kontekstu canvas.');
      try{
       ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-      await sheet.render({canvasContext:ctx,viewport}).promise;
+      await sheet.render({canvas,canvasContext:ctx,viewport}).promise;
       const result=await ocrWorker.recognize(canvas);
       const recognized=tidy(result.data?.text||'').trim();
       confidence=Number.isFinite(result.data?.confidence)?result.data.confidence:null;
@@ -78,7 +72,7 @@ async function extractPdf(file,onProgress,onPages,{ocrEnabled=true}={}){
   if(ocrFailure)warnings.push('OCR przerwano z powodu błędu: '+ocrFailure+'. Resztę tekstu zaindeksowano, skany wymagają kontroli.');
   if(!ocrEnabled)warnings.push('OCR wyłączony: skany bez tekstu mogą być nieczytelne.');
   return {pages:pdf.numPages,warnings};
- }finally{try{if(ocrWorker)await ocrWorker.terminate();}finally{await pdf.destroy();}}
+ }finally{if(ocrWorker)try{await ocrWorker.terminate();}catch{/* OCR cleanup must not invalidate saved pages. */}}
 }
 function splitDocx(text){
  const max=12000;
@@ -109,8 +103,11 @@ async function extractDocx(file,onPages){
  return {pages:parts.length,warnings:['DOCX podzielono na '+parts.length+' fragmentów tekstu (numer fragmentu nie oznacza numeru strony Word).',
   ...(parsed.messages||[]).filter(x=>x.type==='warning').map(x=>String(x.message).slice(0,170)).slice(0,4)]};
 }
-export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed}){
+export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed,onPendingChange}){
  const [rows,setRows]=useState([]);
+ const [queue,setQueue]=useState([]);
+ const [dragging,setDragging]=useState(false);
+ const importLock=useRef(false);
  const [busy,setBusy]=useState(false);
  const [progress,setProgress]=useState('');
  const [ocrEnabled,setOcrEnabled]=useState(true);
@@ -125,7 +122,8 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
   if(e)setError('Nie można odczytać indeksu akt: '+errorText(e));
   else setRows(data||[]);
  }
- useEffect(()=>{setRows([]);setReports([]);setError('');reload();},[db,orgId,caseId]);
+ useEffect(()=>{setRows([]);setQueue([]);setReports([]);setError('');reload();},[db,orgId,caseId]);
+ useEffect(()=>{onPendingChange?.(busy||queue.length>0);},[busy,queue.length,onPendingChange]);
  async function removeDocument(doc){
   if(disabled||busy)return;
   setBusy(true);setError('');
@@ -137,26 +135,40 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
   }catch(e){setError('Nie można usunąć dokumentu: '+errorText(e));}
   finally{setBusy(false);}
  }
- async function selectFiles(event){
-  const files=Array.from(event.target.files||[]);
+ function addFiles(files){
+  if(disabled||busy||!caseId)return;
+  const incoming=Array.from(files||[]);
+  const rejected=incoming.filter(file=>!acceptedDocument(file));
+  setError(rejected.length?'Pominięto '+rejected.length+' plików: obsługujemy PDF i DOCX.':'');
+  setQueue(previous=>mergeDocumentSelection(previous,incoming));
+ }
+ function selectFiles(event){
+  addFiles(event.target.files);
   event.target.value='';
-  if(disabled||busy||!files.length||!caseId)return;
+ }
+ async function importQueued(){
+  if(disabled||busy||importLock.current||!queue.length||!caseId)return;
+  importLock.current=true;
+  const files=[...queue];
   setBusy(true);setError('');setReports([]);
   const results=[];
-  for(const file of files){
-   let docId=null;
+  const succeeded=new Set();
+  try{
+  for(const [index,file] of files.entries()){
+   let docId=null,pdfHandle=null;
+   const prefix='Plik '+(index+1)+'/'+files.length+' · ';
    try{
-    if(!allowed(file))throw Error('Dozwolone są wyłącznie PDF i DOCX.');
+    if(!acceptedDocument(file))throw Error('Dozwolone są wyłącznie PDF i DOCX.');
     const type=/\.pdf$/i.test(file.name)?'pdf':'docx';
-    setProgress('Odczyt '+file.name+'…');
+    setProgress(prefix+'Odczyt '+file.name+'…');
     // Determine PDF page count before creating document; DOCX chunk count after extraction.
     let docxParts=null,pageCount=0,docxWarnings=[];
     if(type==='pdf'){
      const pdfjs=await import('pdfjs-dist');
      const worker=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
      pdfjs.GlobalWorkerOptions.workerSrc=worker;
-     const doc=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
-     pageCount=doc.numPages;await doc.destroy();
+     pdfHandle=await openPdfDocument(pdfjs,new Uint8Array(await file.arrayBuffer()));
+     pageCount=pdfHandle.pdf.numPages;
     }else{
      const mammoth=await import('mammoth/mammoth.browser');
      const parser=mammoth.default||mammoth;
@@ -181,11 +193,11 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
      const {error:e}=await db.from('ai_case_source_pages').insert(rows);
      if(e)throw e;
      loaded+=rows.length;
-     setProgress(file.name+' · zapisano '+loaded+'/'+pageCount+' stron/fragmentów');
+     setProgress(prefix+file.name+' · zapisano '+loaded+'/'+pageCount+' stron/fragmentów');
     }
     let warnings=[];
     if(type==='pdf'){
-     const res=await extractPdf(file,(page,total,label)=>setProgress(file.name+' · '+(label||page+'/'+total+' stron')),savePages,{ocrEnabled});
+     const res=await extractPdf(pdfHandle.pdf,(page,total,label)=>setProgress(prefix+file.name+' · '+(label||page+'/'+total+' stron')),savePages,{ocrEnabled});
      warnings=res.warnings;
     }else{
      for(let i=0;i<docxParts.length;i+=8){
@@ -196,13 +208,17 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
     const completed=await db.rpc('ai_finalize_case_source',{p_document:docId,p_failed:false});
     if(completed.error)throw completed.error;
     results.push({name:file.name,ok:true,pages:pageCount,warnings});
+    succeeded.add(documentKey(file));
    }catch(e){
     results.push({name:file.name,ok:false,error:errorText(e)});
-    if(docId){await db.rpc('ai_finalize_case_source',{p_document:docId,p_failed:true});}
-   }
-   setReports([...results]);await reload();
+    if(docId){try{await db.rpc('ai_finalize_case_source',{p_document:docId,p_failed:true});}catch{/* Existing failed import remains visible. */}}
+   }finally{if(pdfHandle){const released=await pdfHandle.close();if(!released&&results.at(-1)?.ok)results.at(-1).warnings.push('Nie udało się potwierdzić zwolnienia zasobów PDF; zapisane strony pozostają w indeksie.');}}
+   setReports([...results]);
+   try{await reload();}catch(e){setError('Nie można odświeżyć indeksu: '+errorText(e));}
   }
-  setProgress('');setBusy(false);onIndexed?.();
+  await onIndexed?.();
+  }catch(e){setError('Nie można odświeżyć indeksu: '+errorText(e));}
+  finally{importLock.current=false;setQueue(files.filter(file=>!succeeded.has(documentKey(file))));setProgress('');setBusy(false);}
  }
  const ready=rows.filter(x=>x.state==='ready'),count=ready.reduce((sum,x)=>sum+x.indexed_count,0);
  return <div className="ai-importer">
@@ -210,13 +226,23 @@ export default function AiDocumentImporter({db,orgId,caseId,disabled,onIndexed})
   <p>Wszystkie odczytywalne strony są zapisywane osobno, z nazwą dokumentu i numerem strony. AI wyszukuje istotne fragmenty. OCR działa lokalnie w przeglądarce. Tekst jest zapisywany w przestrzeni kancelarii. Przy uruchomieniu AI w pilotażu MP treść akt może trafić do OpenAI.</p>
   <label className="ai-style-toggle"><input type="checkbox" checked={ocrEnabled} disabled={busy}
      onChange={e=>setOcrEnabled(e.target.checked)}/> Rozpoznawaj tekst skanów (OCR polski + angielski w przeglądarce)</label>
-  <label className="ai-importer-drop">
+  <label className={'ai-importer-drop'+(dragging?' ai-importer-dragging':'')}
+    onDragOver={e=>{e.preventDefault();if(!disabled&&!busy&&caseId)setDragging(true);}}
+    onDragLeave={()=>setDragging(false)} onDrop={e=>{e.preventDefault();setDragging(false);addFiles(e.dataTransfer.files);}}>
    <Upload size={19}/>
-   <span>{busy?'Indeksowanie akt…':'Wybierz dokumenty PDF lub DOCX'}</span>
-   <small>Bez sztucznego limitu stron · zapis partiami · skany obsługiwane przez OCR</small>
+   <span>{busy?'Indeksowanie akt…':queue.length?'Dodaj kolejne pliki PDF lub DOCX':'Wybierz lub przeciągnij wiele plików PDF/DOCX'}</span>
+   <small>Pozew i załączniki możesz wybrać razem albo w kilku turach</small>
    <input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple
     disabled={disabled||busy||!caseId} onChange={selectFiles}/>
   </label>
+  {!!queue.length&&<div className="ai-importer-queue">
+   <b>Do zaindeksowania: {queue.length} {queue.length===1?'plik':'plików'}</b>
+   {!busy&&reports.some(r=>!r.ok)&&<p className="ai-importer-note">Nieukończone pliki pozostają w kolejce. Jeżeli w indeksie jest nieukończony wpis, usuń go przed ponowieniem. Możesz również usunąć plik z kolejki.</p>}
+   {queue.map(file=><div className="ai-importer-result" key={documentKey(file)}><FileText size={15}/><span><b>{file.name}</b></span>
+      <button type="button" className="lx-btn" title="Usuń z kolejki" aria-label={'Usuń z kolejki '+file.name} disabled={busy||disabled} onClick={()=>setQueue(previous=>previous.filter(x=>documentKey(x)!==documentKey(file)))}><Trash2 size={14}/></button></div>)}
+   <div className="ai-editor-actions"><button type="button" className="lx-btn primary" disabled={busy||disabled||!caseId} onClick={importQueued}>{busy?'Indeksowanie…':'Zaindeksuj wszystkie pliki ('+queue.length+')'}</button>
+   <button type="button" className="lx-btn" disabled={busy||disabled} onClick={()=>setQueue([])}>Wyczyść kolejkę</button></div>
+  </div>}
   {busy&&<p role="status"><LoaderCircle size={14}/> {progress}</p>}
   {!!ready.length&&<p className="ai-importer-note"><b>Zaindeksowano {ready.length} dokumentów i {count.toLocaleString('pl-PL')} stron/fragmentów.</b> Źródła przypisane są do wybranej sprawy.</p>}
   {rows.map(x=><div className="ai-importer-result" key={x.id}>

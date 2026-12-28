@@ -130,3 +130,6 @@
 .ai-audit-reports small{display:block;color:#8092a7;padding:8px 12px}
 .ai-audit-workspace .lx-error,.ai-audit-workspace .lx-success{display:flex;gap:7px;align-items:start}
 @media(max-width:650px){.ai-audit-workspace{padding:15px}.ai-audit-progress{grid-template-columns:1fr auto}}
+
+
+.ai-importer-dragging{outline:2px solid #426ed4;background:#edf5ff}.ai-importer-queue{display:grid;gap:7px;margin:12px 0;padding:12px;border:1px solid #dfe8f3;border-radius:10px;background:#f8fbff;font-size:12px}.ai-importer-queue .ai-importer-result button{margin-left:auto;flex:none}.ai-importer-queue .ai-editor-actions{flex-wrap:wrap}

@@ -105,6 +105,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const [editNote,setEditNote]=useState('');
   const [fetching,setFetching]=useState(false);
   const [importNotice,setImportNotice]=useState('');
+  const [importPending,setImportPending]=useState(false);
   const [indexedCount,setIndexedCount]=useState(0);
   const [audit,setAudit]=useState(null);
   const [flowRunning,setFlowRunning]=useState(false);
@@ -202,7 +203,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   async function start(e){
     e.preventDefault();
     setError('');setMessage('');
-    if(!chosenCase||!config.configured||!budgetReady||busy)return;
+    if(!chosenCase||!config.configured||!budgetReady||busy||importPending)return;
     if(!consent){setError('Potwierdź warunki testowego przetwarzania danych przez OpenAI.');return;}
     if(instructions.trim().length<10){
       setError('Podaj instrukcję (min. 10 znaków).');return;
@@ -227,7 +228,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     finally{setBusy(false);}
   }
   async function next(){
-    if(!current||busy||!config.configured||!budgetReady)return;
+    if(!current||busy||importPending||!config.configured||!budgetReady)return;
     setError('');setMessage('');setBusy(true);
     const idx=current.next_stage;
     try{
@@ -338,7 +339,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       <section className="ai-panel">
         <h3>Nowe opracowanie</h3>
         <form className="ai-form" onSubmit={start}>
-          <label>Sprawa<select value={selectedCase} disabled={busy} onChange={e=>{setSelectedCase(e.target.value);setDetail('drafter');}} required>
+          <label>Sprawa<select value={selectedCase} disabled={busy||importPending} onChange={e=>{setSelectedCase(e.target.value);setDetail('drafter');}} required>
             {!cases.length&&<option value="">Brak przydzielonych spraw</option>}
             {cases.map(c=><option key={c.id} value={c.id}>{c.case_number||c.title} · {c.title}</option>)}
           </select></label>
@@ -352,24 +353,25 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           <label>Dodatkowe fakty i instrukcje (opcjonalnie)<textarea rows={7} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
             placeholder="Wklej dodatkowe ustalenia, stanowisko klienta lub istotne informacje niewynikające z dokumentów. Akta indeksowane są oddzielnie poniżej."/></label>
           <AiDocumentImporter db={db} orgId={orgId} caseId={selectedCase}
-            disabled={busy} onIndexed={async()=>{
+            disabled={busy} onPendingChange={setImportPending} onIndexed={async()=>{
               const result=await db.from('ai_case_source_documents').select('id',{count:'exact',head:true})
                 .eq('organization_id',orgId).eq('case_id',selectedCase).eq('state','ready');
               setIndexedCount(result.count||0);
               setImportNotice('Indeks akt zaktualizowany. Nowe opracowanie obejmie pełny audyt wszystkich stron.');
             }}/>
+          {importPending&&<p className="ai-importer-note">Przed rozpoczęciem analizy zaindeksuj wszystkie pliki z kolejki.</p>}
           {importNotice&&<p className="ai-importer-note" role="status">{importNotice}</p>}
           <label>Dodatkowe źródła prawne (opcjonalne; research automatyczny)<textarea rows={2} maxLength={4000} value={providedRefs} onChange={e=>setProvidedRefs(e.target.value)}
             placeholder="Np. link do ELI, fragment przepisu lub sygnatura, którą prawnik sam zweryfikował."/></label>
           <p>Jedno opracowanie: pełny audyt zaindeksowanych akt, research prawny, a następnie redakcja i kontrola zgodnie z wybranym trybem.</p>
           <label className="ai-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
             <span>Rozumiem, że po uruchomieniu tego zadania tekst akt i raporty zostaną przekazane do OpenAI bez potwierdzonego ZDR i regionu UE; mam uprawnienie do takiego przetwarzania.</span></label>
-          <button className="lx-btn primary" disabled={busy||!config.configured||!budgetReady||!cases.length||!consent}>
+          <button className="lx-btn primary" disabled={busy||importPending||!config.configured||!budgetReady||!cases.length||!consent}>
             {busy?'Zapisywanie…':'Utwórz projekt AI'}<ChevronRight size={16}/>
           </button>
         </form>
         <details><summary>Oddzielny audyt akt (opcjonalny)</summary><AiFullCaseAudit db={db} orgId={orgId} caseId={selectedCase}
-          budgetReady={budgetReady&&config.configured&&!busy} onBudgetChange={refreshBudget}/></details>
+          budgetReady={budgetReady&&config.configured&&!busy&&!importPending} onBudgetChange={refreshBudget}/></details>
         <LegalResearchPanel db={db} orgId={orgId} run={current} onAddSource={reference=>{
           setProvidedRefs(old=>old.includes(reference)?old:[old,reference].filter(Boolean).join('\n').slice(0,4000));
           setMessage('Dodano źródło do pola materiału referencyjnego. Zweryfikuj samodzielnie jego treść i aktualność.');
@@ -416,7 +418,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               <span><b>{a.label}</b><small>{finished?'Gotowe — zobacz wynik':i===nextIdx?'Następny etap':'Oczekuje'}</small></span>
             </button>;
           })}</div>
-          {current.state!=='complete'&&<button className="lx-btn primary ai-runbutton" disabled={busy||!config.configured||!budgetReady||current.state==='running'} onClick={next}>
+          {current.state!=='complete'&&<button className="lx-btn primary ai-runbutton" disabled={busy||importPending||!config.configured||!budgetReady||current.state==='running'} onClick={next}>
             {busy?<LoaderCircle size={17}/>:<BrainCircuit size={17}/>}
             {busy?'Praca w toku…':current.full_case_audit?(audit?.runId===current.id||nextIdx>0?'Wznów analizę i przygotowanie pisma':'Uruchom analizę i przygotowanie pisma'):current.state==='error'?'Ponów: '+names(nextIdx,current):'Uruchom: '+names(nextIdx,current)}
           </button>}
