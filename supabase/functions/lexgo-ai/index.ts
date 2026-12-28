@@ -616,7 +616,7 @@ Deno.serve(async req=>{
   if(plan.length&&!progress&&!cachedResearch?.complete){
     const cursor=cachedResearch?.cursor||0;
     const batch=cachedResearch&&cursor>=cachedResearch.actCount?"judgments":cursor;
-    const fresh=await collectPublicLaw(userDb,run,caseEvidence,batch);
+    const fresh=await collectPublicLaw(userDb,run,caseEvidence,batch,admin);
     const previous=cachedResearch?.research;
     const records=[...(previous?.records||[]),...fresh.records];
     const research={records:records.filter((r,i)=>records.findIndex(x=>x.kind===r.kind&&x.id===r.id)===i),notes:[...new Set([...(previous?.notes||[]),...fresh.notes])],temporal:fresh.temporal};
@@ -627,7 +627,7 @@ Deno.serve(async req=>{
     if(saved.error||!saved.data)throw Error("DATABASE_WRITE_ERROR");
     return reply({ok:true,phase:"draft",research_ready:complete,research_in_progress:!complete,stage:stage.key,next_stage:idx,state:"draft",part_done:0,part_total:plan.length},200,origin);
   }
-  const research=progress?.research||cachedResearch?.research||(Number(run.workflow_version)===3?await collectPublicLaw(userDb,run,caseEvidence):null);
+  const research=progress?.research||cachedResearch?.research||(Number(run.workflow_version)===3?await collectPublicLaw(userDb,run,caseEvidence,null,admin):null);
   const sourceEvidence=research?evidencePrompt(research):await publicLegalEvidence(run.verified_sources);
   const prompt=stagePrompt(run,idx)+caseEvidence+sourceEvidence+styleAddendum+
     (plan.length?sectionContext(plan,partIndex,priorParts):"");
