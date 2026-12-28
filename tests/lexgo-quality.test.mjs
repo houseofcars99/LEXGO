@@ -37,3 +37,9 @@ test('research checkpoint is saved before provider call and decoding does not cl
  const decoder=s.slice(s.indexOf('function decode('),s.indexOf('async function providerCall'));
  assert.doesNotMatch(decoder,/\.slice\(/);
 });
+import {publicCatalogRows} from '../supabase/functions/lexgo-ai/legalResearch.mjs';
+test('SAOS catalog accepts only public metadata; text and arbitrary incoming URL do not persist',()=>{
+ const rows=publicCatalogRows([{id:42,courtCases:[{caseNumber:'III CZP 53/04'}],courtType:'SUPREME',judgmentDate:'2005-02-18',textContent:'PRIVATE',url:'https://example.com'},{id:'invalid',courtCases:[{caseNumber:'X'}]}]);
+ assert.equal(rows.length,1);assert.equal(rows[0].public_url,'https://www.saos.org.pl/judgments/42');
+ assert.equal(rows[0].identifier,'III CZP 53/04');assert.ok(!JSON.stringify(rows).includes('PRIVATE'));
+});
