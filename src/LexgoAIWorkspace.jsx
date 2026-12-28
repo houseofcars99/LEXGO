@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save } from 'lucide-react';
+import { BrainCircuit, FileSearch, BookOpenCheck, Scale, PenLine, ShieldCheck, RefreshCcw, Copy, FileDown, AlertTriangle, ChevronRight, CheckCircle2, LoaderCircle, DollarSign, Pencil, Save, Archive, RotateCcw } from 'lucide-react';
 import {stagesFor,MODES,summaryUsage,patchDraft,draftExport,finalDraft} from './aiWorkflow.mjs';
 import './lexgoAI.css';
 import AiDraftEditor from './AiDraftEditor.jsx';
@@ -80,6 +80,8 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const [consent,setConsent]=useState(false);
   const [config,setConfig]=useState({loading:true,configured:false,model:null});
   const [runs,setRuns]=useState([]);
+  const [archivedRuns,setArchivedRuns]=useState([]);
+  const [showArchive,setShowArchive]=useState(false);
   const [active,setActive]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -130,14 +132,17 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   }
 
   async function reload(){
-    if(!selectedCase||!orgId){setRuns([]);setActive('');return;}
+    if(!selectedCase||!orgId){setRuns([]);setArchivedRuns([]);setActive('');return;}
     setFetching(true);
     try{
       const res=await db.from('ai_draft_runs').select(
         'id,organization_id,case_id,created_by,document_type,instructions,mode,workflow_version,created_at,state,next_stage,active_stage,responses,last_error_code'
-      ).eq('organization_id',orgId).eq('case_id',selectedCase)
-        .order('created_at',{ascending:false}).limit(20);
+      ).eq('organization_id',orgId).eq('case_id',selectedCase).is('archived_at',null)
+        .order('created_at',{ascending:false}).limit(50);
       if(res.error)throw res.error;
+      const archived=await db.from('ai_draft_runs').select('id,document_type,mode,workflow_version,created_at,archived_at').eq('organization_id',orgId).eq('case_id',selectedCase).not('archived_at','is',null).order('archived_at',{ascending:false}).limit(100);
+      if(archived.error)throw archived.error;
+      setArchivedRuns(archived.data||[]);
       setRuns(res.data||[]);
       setActive(old=>(res.data||[]).some(r=>r.id===old)?old:(res.data?.[0]?.id||''));
     }catch(e){
@@ -164,7 +169,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       .then(({count,error:e})=>{if(valid&&!e)setIndexedCount(count||0)});
     return()=>{valid=false};
   },[db,orgId,selectedCase]);
-  useEffect(()=>{setError('');setMessage('');setRuns([]);setActive('');setContextText('');setContextSources('');setContextReady(false);reload();refreshUsage();
+  useEffect(()=>{setError('');setMessage('');setRuns([]);setArchivedRuns([]);setShowArchive(false);setActive('');setContextText('');setContextSources('');setContextReady(false);reload();refreshUsage();
     let valid=true;
     if(orgId&&selectedCase)db.from('ai_case_context').select('context_text,cited_sources').eq('organization_id',orgId).eq('case_id',selectedCase).maybeSingle().then(({data})=>{if(valid){setContextText(data?.context_text||'');setContextSources(data?.cited_sources||'');setContextReady(!!data);}});
     return()=>{valid=false};
@@ -205,6 +210,23 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
       setDetail(stages[idx]?.id||'drafter');
       setMessage(names(idx,current)+' zakończył pracę. Szacunkowy koszt etapu: '+money(response.usage?.estimated_cost_usd)+'.');
     }catch(e){setError(e.message||'Nie udało się uruchomić agenta.');await reload();await refreshUsage();await refreshBudget();}
+    finally{setBusy(false);}
+  }
+  async function setArchived(id,archive){
+    if(!id||busy)return;
+    if(archive&&!window.confirm('Przenieść opracowanie do archiwum? Zniknie z listy aktywnych. Możesz je przywrócić; historia kosztów i dokumenty pozostaną bez zmian.'))return;
+    setError('');setMessage('');setBusy(true);
+    try{
+      const res=await db.from('ai_draft_runs').update({archived_at:archive?new Date().toISOString():null})
+        .eq('id',id).eq('organization_id',orgId).eq('case_id',selectedCase).eq('created_by',userId)
+        .neq('state','running').select('id').maybeSingle();
+      if(res.error)throw res.error;
+      if(!res.data)throw Error('Nie można zmienić opracowania. Sprawdź uprawnienia lub poczekaj na zakończenie pracy agenta.');
+      if(archive)setActive('');
+      await reload();setDetail('drafter');
+      if(!archive)setActive(id);
+      setMessage(archive?'Opracowanie przeniesione do archiwum.':'Opracowanie przywrócone.');
+    }catch(e){setError(e.message||'Nie udało się zmienić archiwum.');}
     finally{setBusy(false);}
   }
   async function copyText(){
@@ -321,6 +343,18 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
           <select value={active} onChange={e=>{setActive(e.target.value);setDetail('drafter');}}>
             {runs.map(r=><option key={r.id} value={r.id}>{Number(r.workflow_version||1)===1?'LEGACY · ':((r.mode||'standard').toUpperCase()+' · ')}{TYPES.find(t=>t[0]===r.document_type)?.[1]||r.document_type} · {new Date(r.created_at).toLocaleString('pl-PL')}</option>)}
           </select></label>}
+        <div className="ai-export">
+          {current&&<button type="button" className="lx-btn" disabled={busy||fetching||current.state==='running'} onClick={()=>setArchived(current.id,true)}><Archive size={16}/> Usuń z listy (archiwizuj)</button>}
+          <button type="button" className="lx-btn" disabled={busy||fetching} onClick={()=>setShowArchive(v=>!v)}><Archive size={15}/> {showArchive?'Ukryj archiwum':'Archiwum'} ({archivedRuns.length})</button>
+        </div>
+        {showArchive&&<div className="ai-issues">
+          <b>Archiwum opracowań</b>
+          {!archivedRuns.length&&<p>Brak zarchiwizowanych opracowań.</p>}
+          {archivedRuns.map(r=><div className="ai-costrow" key={r.id}>
+            <span>{TYPES.find(t=>t[0]===r.document_type)?.[1]||r.document_type} · {new Date(r.created_at).toLocaleString('pl-PL')}</span>
+            <button type="button" className="lx-btn" disabled={busy} onClick={()=>setArchived(r.id,false)}><RotateCcw size={14}/> Przywróć</button>
+          </div>)}
+        </div>}
         {!current?<div className="ai-empty">Nie ma jeszcze opracowania w tej sprawie. Wypełnij formularz po lewej stronie.</div>:<>
           <div className="ai-runstate"><span>{current.state==='complete'?'Etapy ukończone ('+stages.length+'/'+stages.length+')':'Etap '+Math.min(nextIdx+1,stages.length)+'/'+stages.length}</span>
             <b>{current.state==='running'?'W trakcie':current.state==='error'?'Błąd etapu':current.state==='complete'?'Projekt do akceptacji':'Gotowy do uruchomienia'}</b></div>

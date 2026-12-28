@@ -438,11 +438,12 @@ Deno.serve(async req=>{
 
  // Read first as caller, enforce per-case RLS. The service key is never used for authorization.
  const found=await userDb.from("ai_draft_runs")
-  .select("id,organization_id,case_id,created_by,document_type,instructions,source_text,verified_sources,external_processing_consent,state,mode,workflow_version,next_stage,responses")
+  .select("id,organization_id,case_id,created_by,document_type,instructions,source_text,verified_sources,external_processing_consent,state,mode,workflow_version,next_stage,responses,archived_at")
   .eq("id",body.id).eq("created_by",user.id).maybeSingle();
  if(found.error)return failure("DATABASE_READ_ERROR",500,origin);
  const run=found.data;
  if(!run)return failure("NOT_FOUND_OR_FORBIDDEN",404,origin);
+ if(run.archived_at)return failure("DRAFT_ARCHIVED",409,origin);
  if(!run.external_processing_consent)return failure("CONSENT_REQUIRED",403,origin);
  const admin=createClient(URL,SERVER,{auth:{persistSession:false,autoRefreshToken:false}});
 
@@ -497,7 +498,7 @@ Deno.serve(async req=>{
  const claimed=await admin.from("ai_draft_runs").update({
   state:"running",active_stage:idx,last_error_code:null,updated_at:NOW(),
   ...(idx===0?{run_started_at:NOW()}:{})
- }).eq("id",run.id).eq("created_by",user.id).eq("next_stage",idx)
+ }).eq("id",run.id).eq("created_by",user.id).eq("next_stage",idx).is("archived_at",null)
    .in("state",["draft","error"]).select("id").maybeSingle();
  if(claimed.error)return failure("DATABASE_WRITE_ERROR",500,origin);
  if(!claimed.data)return failure("ALREADY_RUNNING",409,origin);
