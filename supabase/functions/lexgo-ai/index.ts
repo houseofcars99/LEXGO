@@ -370,7 +370,7 @@ Deno.serve(async req=>{
             standard:V2_STAGES.standard.map(s=>({key:s.key,title:s.name})),
             deep:V2_STAGES.deep.map(s=>({key:s.key,title:s.name}))},
      models:ENABLED?{fast:MODELS.fast,standard:MODELS.standard,standardReviewer:MODELS.standardReviewer,deep:MODELS.deep,deepReviewer:MODELS.deepReviewer}:null,
-     privacy:"Alpha, wyłącznie fikcyjne kazusy. Brak live researchu. store:false nie gwarantuje Zero Data Retention."
+     privacy:"Alpha. Automatyczny research publicznych źródeł ELI i SAOS. store:false nie gwarantuje Zero Data Retention."
    },200,origin);
  }
  if(body?.action==="audit-next"){
@@ -535,7 +535,7 @@ Deno.serve(async req=>{
   const parsed=decode(raw);
   if(research)parsed.required_verification=[...new Set([...citationWarnings(parsed.content,research.records),...parsed.required_verification])].slice(0,60);
   const results={...(run.responses||{}),[stage.key]:{
-    ...parsed,role:stage.key,model,usage,finished_at:NOW(),...(research?{public_sources:research.records,research_notes:research.notes}:{})
+    ...parsed,role:stage.key,model,usage,finished_at:NOW(),...(research?{public_sources:research.records,research_notes:research.notes,research_temporal:research.temporal}:{})
   }};
   const next=idx+1;
   const written=await admin.from("ai_draft_runs").update({
@@ -555,3 +555,4 @@ Deno.serve(async req=>{
   return failure(code,code==="AI_RATE_LIMIT"||code==="AI_INSUFFICIENT_QUOTA"?429:500,origin);
  }
 });
+

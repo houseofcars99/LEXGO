@@ -75,6 +75,7 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
   const [kind,setKind]=useState('pismo_procesowe');
   const [mode,setMode]=useState('standard');
   const [instructions,setInstructions]=useState('');
+  const [legalDate,setLegalDate]=useState('');
   const [source,setSource]=useState('');
   const [providedRefs,setProvidedRefs]=useState('');
   const [consent,setConsent]=useState(false);
@@ -183,13 +184,15 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     if(instructions.trim().length<10){
       setError('Podaj instrukcję (min. 10 znaków).');return;
     }
+    const datedInstructions=legalDate?'Stan prawny na dzień '+legalDate+'.\n'+instructions.trim():instructions.trim();
+    if(datedInstructions.length>3000){setError('Instrukcja wraz z datą stanu prawnego może mieć maks. 3000 znaków.');return;}
     setBusy(true);
     try{
       const sourceContent=source.trim().length>=30?source.trim():
         [source.trim(),indexedCount>0?'W sprawie znajdują się zaindeksowane dokumenty. Wyszukaj fragmenty adekwatne do instrukcji.':'Brak dodatkowego materiału faktycznego. Nie wymyślaj faktów; opracuj zagadnienie z polecenia.'].filter(Boolean).join('\n');
       const res=await db.from('ai_draft_runs').insert({
         organization_id:orgId,case_id:selectedCase,created_by:userId,
-        workflow_version:3,mode,document_type:kind,instructions:instructions.trim(),source_text:sourceContent,
+        workflow_version:3,mode,document_type:kind,instructions:datedInstructions,source_text:sourceContent,
         verified_sources:providedRefs.trim(),external_processing_consent:true
       }).select('id').single();
       if(res.error)throw res.error;
@@ -299,7 +302,8 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
             {TYPES.map(([key,label])=><option key={key} value={key}>{label}</option>)}
           </select></label>
           <div className="ai-modes">{MODES.map(m=><button type="button" className={"ai-mode "+(mode===m.id?"selected":"")} key={m.id} onClick={()=>setMode(m.id)}><b>{m.title}</b><small>{m.subtitle}</small></button>)}</div>
-          <label>Cel i instrukcje<textarea rows={3} maxLength={3000} value={instructions} onChange={e=>setInstructions(e.target.value)}
+          <label>Stan prawny na dzień (opcjonalnie)<input type="date" value={legalDate} onChange={e=>setLegalDate(e.target.value)}/><small>Bez daty: stan prawny na dzień analizy. Nie jest to automatycznie data zdarzenia w sprawie.</small></label>
+          <label>Cel i instrukcje<textarea rows={3} maxLength={legalDate?2960:3000} value={instructions} onChange={e=>setInstructions(e.target.value)}
             placeholder="Np. sporządź zażalenie na postanowienie o zabezpieczeniu, wskaż brak uprawdopodobnienia roszczenia…" required/></label>
           <label>Dodatkowe fakty i instrukcje (opcjonalnie)<textarea rows={7} maxLength={120000} value={source} onChange={e=>setSource(e.target.value)}
             placeholder="Wklej dodatkowe ustalenia, stanowisko klienta lub istotne informacje niewynikające z dokumentów. Akta indeksowane są oddzielnie poniżej."/></label>
@@ -378,11 +382,27 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
               <pre>{stageResults[detail].content}</pre>
               {Array.isArray(stageResults[detail].public_sources)&&<div className="ai-issues">
                 <b>Automatycznie sprawdzone źródła · {stageResults[detail].public_sources.length}</b>
+                {stageResults[detail].research_temporal?.asOf&&<p>Poszukiwany stan prawny: {stageResults[detail].research_temporal.asOf}</p>}
                 {stageResults[detail].public_sources.map(r=><details key={r.kind+'-'+r.id} className="ai-legal-result">
                   <summary>{r.kind} · {r.title} · {r.level==='text'?'odczyt fragmentów':'metadane'}</summary>
                   <p>{r.note} {r.legalStatusDate?'Stan publikacji: '+r.legalStatusDate+'.':''}</p>
                   <a href={r.url} target="_blank" rel="noopener noreferrer">Otwórz publikację</a>
                   {r.textUrl&&<p><a href={r.textUrl} target="_blank" rel="noopener noreferrer">Tekst źródłowy</a></p>}
+                  {r.asOf&&<p>Stan poszukiwany: {r.asOf}{r.editorialDate?' · tekst ujednolicony z '+r.editorialDate:''}{r.baselineDate?' · punkt wyjścia '+r.baselineDate:''}</p>}
+                  {r.temporalReview&&<p>Historia zmian: {r.temporalReview.amendmentsListed??'brak danych'} · niepełny odczyt: {r.temporalReview.notFullyScanned??'brak danych'} · pominięte: {r.temporalReview.amendmentsOmitted??'brak danych'}. {r.temporalReview.status==='sources_reviewed'?'Źródła odczytane; zastosowanie czasowe wymaga oceny.':'Stan prawny wymaga dodatkowego sprawdzenia.'}</p>}
+                  {r.temporalReview?.editorialCoverage==='no_later_effective_date_listed'&&<p>ELI nie wskazuje późniejszej daty wejścia zmiany w życie pomiędzy datą tekstu ujednoliconego a datą badania. Nie wyklucza to przepisów przejściowych.</p>}
+                  {!!r.versionCandidates?.length&&<div>{r.versionCandidates.map((v,i)=><div key={i}><b>Potencjalne nowe brzmienie art. {v.article} · {v.date} — wymaga weryfikacji zakresu i przepisów przejściowych</b><p><a href={v.url} target="_blank" rel="noopener noreferrer">{v.amendmentId}</a></p><pre>{v.text}</pre></div>)}</div>}
+                  {!!r.amendments?.length&&<div>{r.amendments.map(a=><details key={a.id} className="ai-legal-result">
+                    <summary>{a.id} · {a.title||'akt zmieniający'}</summary>
+                    <p>Ogłoszenie: {a.publishedDate||'nieustalone'} · data zmiany aktu: {a.actEffectiveDate||a.effectiveDates?.join(', ')||'nieustalona'} · ogólne wejście w życie: {a.generalEntryIntoForce||'nieustalone'}</p>
+                    <p>{({effective_by_date:'Data zmiany nie późniejsza niż data badania',not_yet_effective:'Data zmiany późniejsza niż data badania',published_after_date:'Ogłoszony po dacie badania',multiple_effective_dates:'Kilka dat zmian',unknown:'Data zmiany nieustalona'})[a.timing]||'Do weryfikacji'} · {a.scanStatus==='full_text_scanned'?'odczyt wszystkich stron':a.scanStatus==='partial_text_scanned'?'odczyt części stron':'brak pełnego odczytu'}</p>
+                    <a href={a.url} target="_blank" rel="noopener noreferrer">Otwórz nowelizację</a>
+                    {a.textUrl&&<p><a href={a.textUrl} target="_blank" rel="noopener noreferrer">Tekst nowelizacji</a></p>}
+                    {a.changes?.map((e,i)=><div key={'c'+i}><b>Wzmianka dotycząca art. {e.article}</b><pre>{e.text}</pre></div>)}
+                    {a.transitions?.map((e,i)=><div key={'t'+i}><b>Przepis przejściowy — fragment</b><pre>{e.text}</pre></div>)}
+                    {a.entryRules?.map((e,i)=><div key={'e'+i}><b>Wejście w życie — fragment</b><pre>{e.text}</pre></div>)}
+                  </details>)}</div>}
+
                   {r.excerpts?.map((e,i)=><div key={i}><b>{e.article?'Art. '+e.article:'Fragment orzeczenia'}{e.partial?' · fragment':''}</b><pre>{e.text}</pre></div>)}
                   <small>Pobrano: {new Date(r.checkedAt).toLocaleString('pl-PL')}</small>
                 </details>)}
@@ -431,3 +451,4 @@ export default function LexgoAIWorkspace({db,orgId,cases,userId,canManage=false}
     <p className="ai-footnote">Zgodnie z zasadą human-in-the-loop żadna odpowiedź nie jest automatycznie podpisywana, publikowana ani wysyłana do sądu. Źródła i końcowy projekt wymagają niezależnej kontroli prawnika.</p>
   </div>;
 }
+
