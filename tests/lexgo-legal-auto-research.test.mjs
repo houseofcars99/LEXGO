@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publicPlan,choosePublication,articleExcerpts,collectPublicLaw,evidencePrompt,citationWarnings,articleCitations,normalizeArticle,pdfPageText,rankJudgmentCandidates,judgmentPassages} from '../supabase/functions/lexgo-ai/legalResearch.mjs';
+import {publicPlan,choosePublication,articleExcerpts,collectPublicLaw,evidencePrompt,citationWarnings,articleCitations,normalizeArticle,pdfPageText,seekPdfArticles,rankJudgmentCandidates,judgmentPassages} from '../supabase/functions/lexgo-ai/legalResearch.mjs';
 test('public plan detects civil law, sources and articles; no private data search',()=>{
  const p=publicPlan({instructions:'Czym różni się odpowiedzialność kontraktowa od deliktowej? Jan Kowalski PESEL 12345678901',source_text:'tajne dane',responses:{}});
  assert.deepEqual(p.titles,['Kodeks cywilny']);assert.ok(p.articles.includes('442^1'));assert.ok(p.phrases.includes('odpowiedzialność kontraktowa deliktowa'));
@@ -66,5 +66,31 @@ test('ELI amendment list is flagged without promising merged law',async()=>{
  };
  const db={from:()=>({select(){return this},eq(){return this},ilike(){return this},order(){return this},async limit(){return {data:[]}}})};
  try{const res=await collectPublicLaw(db,{instructions:'art. 442¹ k.c. Dz.U. 2026 poz. 795'});assert.equal(res.records[0].excerpts[0].article,'442^1');assert.equal(res.records[0].amendmentStatus,'listed');assert.equal(res.records[0].amendments[0].id,'DU/2026/999');assert.match(res.records[0].note,/Nie scalono/);}
+ finally{globalThis.fetch=original;}
+});
+
+test('targeted PDF retrieval reaches late pages without sequential scanning',async()=>{
+ const reads=[];
+ const result=await seekPdfArticles(600,async page=>{reads.push(page);return 'Art. '+page*2+'. Treść podstawowa. Art. '+page*2+' [1] . § 1 [1] . Treść indeksowana. Art. '+(page*2+1)+'. Następny.';},['1000^1']);
+ assert.equal(result[0].article,'1000^1');assert.equal(result[0].page,500);assert.match(result[0].text,/§ 1¹/);assert.ok(reads.length<40);
+});
+test('explicit KPC provision steers research and rejects irrelevant mentions',()=>{
+ const plan=publicPlan({instructions:'Wyjaśnij przesłanki zabezpieczenia roszczenia z art. 730¹ k.p.c.',responses:{reviewer:{content:'Zarząd spółki, pracownicy, kodeks pracy'}}});
+ assert.deepEqual(plan.titles,['Kodeks postępowania cywilnego']);assert.equal(plan.focus[0].article,'730^1');
+ const unrelated='Przy zabezpieczeniu interesów pracowników rozpatrzono szereg innych roszczeń, bez związku z przepisami o zabezpieczeniu cywilnym.';
+ const relevant='Zgodnie z art. 730 ( 1) § 2 k.p.c. interes prawny w udzieleniu zabezpieczenia istnieje w razie zagrożenia wykonania orzeczenia.';
+ assert.equal(judgmentPassages(unrelated,plan).score,0);
+ assert.ok(judgmentPassages(relevant,plan).score>0);
+});
+test('ELI reads amendment relations on consolidated publication itself',async()=>{
+ const original=globalThis.fetch;
+ globalThis.fetch=async url=>{
+  if(String(url).includes('saos.org'))return Response.json({items:[]});
+  if(String(url).endsWith('/text.html'))return new Response('Art. 730 [1] . § 2 [1] . Treść. Art. 731. Następny.');
+  if(String(url).endsWith('/1964/296'))throw Error('must not fetch original when current record has relations');
+  return Response.json({title:'Kodeks postępowania cywilnego',publisher:'DU',year:2026,pos:468,textHTML:true,references:{'Tekst jednolity dla aktu':[{id:'DU/1964/296'}],'Nowelizacje po tekście jednolitym':[{id:'DU/2026/830'}]}});
+ };
+ const db={from:()=>({select(){return this},eq(){return this},ilike(){return this},order(){return this},async limit(){return {data:[]}}})};
+ try{const res=await collectPublicLaw(db,{instructions:'art. 730¹ k.p.c. Dz.U. 2026 poz. 468'});assert.equal(res.records[0].amendments[0].id,'DU/2026/830');assert.match(res.records[0].excerpts[0].text,/§ 2¹/);}
  finally{globalThis.fetch=original;}
 });
