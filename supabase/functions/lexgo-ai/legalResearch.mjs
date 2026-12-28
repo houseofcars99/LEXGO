@@ -133,7 +133,7 @@ export function publicPlan(run,caseEvidence=""){
  const focus=articleCitations(initial), focusTitles=uniq(focus.map(x=>x.title).filter(Boolean));
  const initialTopics=TOPICS.filter(x=>x[0].test(initial));
  const topics=caseEvidence||run.source_text?TOPICS.filter(x=>x[0].test(query)):initialTopics.length?initialTopics:TOPICS.filter(x=>x[0].test(query));
- const titles=uniq([...focusTitles,...topics.map(x=>TOPIC_ACTS[x[1]]).filter(Boolean),...articleCitations(query).map(x=>x.title).filter(Boolean),...ACTS.filter(x=>x[1].test(initial)).map(x=>x[0]),...explicitTitles]).slice(0,caseEvidence?8:4);
+ const titles=uniq([...focusTitles,...topics.map(x=>TOPIC_ACTS[x[1]]).filter(Boolean),...articleCitations(query).map(x=>x.title).filter(Boolean),...ACTS.filter(x=>x[1].test(initial)).map(x=>x[0]),...(caseEvidence?ACTS.filter(x=>x[1].test(query)).map(x=>x[0]):[]),...explicitTitles]).slice(0,caseEvidence?8:4);
  const citations=articleCitations(query);
  for(const t of topics)if(TOPIC_ACTS[t[1]])for(const article of t[2])if(!citations.some(c=>c.title===TOPIC_ACTS[t[1]]&&c.article===article))citations.push({article,title:TOPIC_ACTS[t[1]],id:null});
  const articles=uniq(citations.map(x=>x.article).concat(topics.flatMap(x=>x[2]))).slice(0,40);
@@ -530,11 +530,22 @@ async function searchJudgments(term,exact,sorting="JUDGMENT_DATE",legalBase=null
  const j=await readJSON(q.toString(),3500000);const items=(j.items||[]).filter(x=>!exact||(x.courtCases||[]).some(c=>norm(c.caseNumber)===norm(term)));
  return items.filter(x=>Number.isSafeInteger(Number(x.id))&&Number(x.id)>0).map(x=>({...x,exact}));
 }
-export async function collectPublicLaw(db,run,caseEvidence="",batch=null){
+export function publicCatalogRows(hits){
+ const rows=new Map();
+ for(const item of hits||[]){
+  const id=Number(item.id);
+  if(!Number.isSafeInteger(id)||id<1)continue;
+  const cases=uniq((Array.isArray(item.courtCases)?item.courtCases:[]).map(c=>String(c.caseNumber||"").trim()).filter(x=>x&&x.length<=100));
+  if(!cases.length)continue;
+  rows.set(id,{id:"SAOS:"+id,source:"SAOS",title:cases.join("; "),identifier:cases.join("; "),public_url:SAOS+"/judgments/"+id,published_date:isoDate(item.judgmentDate),metadata:{courtType:String(item.courtType||"").slice(0,80),origin:"public-topic-search"},last_checked_at:new Date().toISOString()});
+ }
+ return [...rows.values()];
+}
+export async function collectPublicLaw(db,run,caseEvidence="",batch=null,publicIndexWriter=null){
  const plan=publicPlan(run,caseEvidence),notes=[],records=[];
  // Resolve exact opponent citations ONLY inside the local public index. External
  // requests use numeric SAOS publication IDs already matched to a public record.
- const localExactIds=[];
+ const localExactIds=[],requestedSignatures=[...plan.signatures];
  for(const sign of (batch===null||batch==="judgments"?plan.signatures:[])){
   try{
    const q=await db.rpc("legal_search_index",{p_query:sign,p_max:30});
@@ -589,7 +600,26 @@ export async function collectPublicLaw(db,run,caseEvidence="",batch=null){
   try{const found=await searchJudgments(q.p,q.exact,q.sort,null,plan.temporal.mode==="explicit"&&plan.temporal.asOf<plan.temporal.today?plan.temporal.asOf:null);if(!found.length)notes.push("SAOS: brak wyników dla "+q.p+" (nie oznacza nieistnienia orzeczenia).");return found;}
   catch{notes.push("SAOS: wyszukiwanie niedostępne dla "+q.p);return [];}
  }));
- const ranked=rankJudgmentCandidates(hits.flat(),plan);
+ // Cited signatures can also be resolved against already-returned public
+ // decisions. No confidential identifier was used as a remote search term.
+ const publicHits=hits.flat();
+ for(const hit of publicHits){
+  const cases=(hit.courtCases||[]).map(c=>String(c.caseNumber||"")).filter(Boolean);
+  for(const sign of requestedSignatures)if(cases.some(x=>norm(x)===norm(sign))){
+   hit.exact=true;
+   notes.push("Sygnatura "+sign+": dopasowano do wyniku ogólnej publicznej kwerendy SAOS; sprawdź uzasadnienie.");
+  }
+ }
+ // Seed the shared catalog exclusively from public-only SAOS search results;
+ // no case facts, user queries, private signatures or AI output are stored.
+ if(publicIndexWriter&&publicHits.length)try{
+   const rows=publicCatalogRows(publicHits);
+   if(rows.length){
+    const saved=await publicIndexWriter.from("legal_source_index").upsert(rows,{onConflict:"id",ignoreDuplicates:true});
+    if(saved.error)notes.push("Nie zapisano publicznych metadanych SAOS do katalogu.");
+   }
+ }catch{notes.push("Nie zapisano publicznych metadanych SAOS do katalogu.");}
+ const ranked=rankJudgmentCandidates(publicHits,plan);
  const exactIds=new Set(batch===null||batch==="judgments"?[...plan.declaredSaos,...localExactIds,...ranked.filter(x=>x.exact).map(x=>x.id)]:[]);
  const recent=ranked.filter(x=>x.evidenceScore>0).sort((a,b)=>String(b.judgmentDate||"").localeCompare(String(a.judgmentDate||""))||b.score-a.score).slice(0,3);
  const idsToRead=uniq([...exactIds,...ranked.slice(0,5).map(x=>x.id),...recent.map(x=>x.id),...ranked.map(x=>x.id)]).slice(0,caseEvidence?16:10);
