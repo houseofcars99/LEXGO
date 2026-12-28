@@ -173,10 +173,19 @@ async function indexedCaseEvidence(userDb,run){
   return "[DOWÓD "+(i+1)+": "+String(p.filename||"").slice(0,100)+
    ", strona/fragment "+p.page_number+"]\n"+text;
  });
+ const audit=await userDb.rpc("ai_retrieve_audit_findings",{
+   p_case:run.case_id,p_query:query,p_max:10
+ });
+ if(audit.error)throw Error("AI_AUDIT_RETRIEVAL_FAILED");
+ const auditNotes=(audit.data||[]).map((a,i)=>
+   "[RAPORT PEŁNEGO AUDYTU "+(i+1)+"; źródła: "+JSON.stringify(a.page_refs||[]).slice(0,800)+"]\n"+
+   String(a.report||"").slice(0,3500)).join("\n\n");
  return "\n\nZAINDEKSOWANE AKTA SPRAWY (spis dokumentów, bez ograniczenia liczby stron w bazie):\n"+
   overview.slice(0,9000)+
   "\nODNALEZIONE FRAGMENTY Z INDEKSU (wybrane algorytmem wyszukiwania; NIE jest to kompletna lektura każdej strony):\n"+
   entries.join("\n\n")+
+  (auditNotes?"\n\nWYBRANE RAPORTY Z ZAKOŃCZONEGO WIELOETAPOWEGO AUDYTU WSZYSTKICH STRON "+
+   "(wybór tematyczny, nie pełen zapis):\n"+auditNotes:"")+
   "\nPowołuj dowody w formie [nazwa dokumentu, strona/fragment]. Jeżeli nie odnaleziono dowodu, oznacz [DO WERYFIKACJI]. Nie twierdź, że przeanalizowałeś wszystkie strony, jeśli pobrano tylko fragmenty.";
 }
 
