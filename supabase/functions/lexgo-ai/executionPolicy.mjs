@@ -9,6 +9,15 @@ export function stageAttemptKey(runId,index,attempt=crypto.randomUUID()){
 export function stageEffort(effort,prompt){
  return effort==='high'&&new TextEncoder().encode(prompt).length>120000?'medium':effort;
 }
+// Two segments leave space for reasoning and a complete structured report.
+ // No automatic paid retry: unfinished work remains pending for explicit resume.
+export const AUDIT_BATCH_SIZE=2;
+export const AUDIT_OUTPUT_TOKENS=8500;
+export function sectionGenerationPolicy(role,effort,prompt,lastError){
+ const retry=lastError==="AI_INCOMPLETE_RESPONSE";
+ return {effort:effort==="high"?"medium":stageEffort(effort,prompt),
+  maxTokens:retry?18000:role==="reviewer"?12000:14000};
+}
 export function stageTimeoutMs(startedAt,now=Date.now()){
  const elapsed=Math.max(0,now-startedAt);
  return Math.max(0,Math.min(120000,136000-elapsed));
