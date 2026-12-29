@@ -10,6 +10,7 @@ const errMessage=e=>{
  const m=String(e?.message||e||'Błąd');
  const codes={
   AI_BUDGET_EXHAUSTED:'Brak środków na kolejny etap. Dotychczasowy raport jest zapisany; możesz wznowić analizę po doładowaniu.',
+  AI_AUDIT_INCOMPLETE_RESPONSE:'Nie ukończono bieżącej partii analizy. Zapisane segmenty pozostają dostępne; wznów tylko pozostałe.',
   AUDIT_BUSY:'Poprzedni etap jeszcze trwa. Spróbuj ponownie później.',
   AUDIT_EMPTY_BATCH:'Nie znaleziono następnej partii. Odśwież postęp analizy.',
   AI_TIMEOUT:'Dostawca AI nie odpowiedział na czas. Sprawdź saldo i ponów analizę.',
