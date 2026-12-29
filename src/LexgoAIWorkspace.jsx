@@ -39,6 +39,7 @@ const ISSUES={
   AI_INSUFFICIENT_QUOTA:'Brak środków na koncie OpenAI API — doładuj konto API.',
   AI_PROVIDER_BAD_REQUEST:'Dostawca odrzucił żądanie. Sprawdź model i uprawnienia.',
   AI_MODEL_UNAVAILABLE:'Wybrany model nie jest dostępny dla tego projektu API.',
+  AI_AUDIT_INCOMPLETE_RESPONSE:'Audyt nie ukończył bieżącej partii. Ukończone segmenty są zapisane. Wznów audyt; ponowienie niedokończonej partii może być płatne.',
   AI_INCOMPLETE_RESPONSE:'Model nie ukończył bieżącej części w limicie tokenów. Zapisane wcześniejsze części i audyt pozostają dostępne. Wznów tylko niedokończoną część.',
   AI_USAGE_WRITE_FAILED:'Nie udało się zapisać danych o zużyciu tokenów.',
   REVISION_HOURLY_LIMIT:'Limit bezpieczeństwa: 10 poprawek fragmentów na godzinę.',
