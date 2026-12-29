@@ -81,3 +81,21 @@ test('only a stale running stage can be unlocked; no financial operations',()=>{
  assert.match(branch,/eq\("organization_id",run.organization_id\)/);
  assert.doesNotMatch(branch,/meteredCall|ai_budget_|responses:/);
 });
+
+import {AUDIT_BATCH_SIZE,AUDIT_OUTPUT_TOKENS,sectionGenerationPolicy} from '../supabase/functions/lexgo-ai/executionPolicy.mjs';
+test('audit uses smaller batches with enough generation headroom and does not advance on incomplete',()=>{
+ assert.equal(AUDIT_BATCH_SIZE,2);
+ assert.ok(AUDIT_OUTPUT_TOKENS>4300);
+ const s=readFileSync(new URL('../supabase/functions/lexgo-ai/index.ts',import.meta.url),'utf8');
+ const audit=s.slice(s.indexOf('async function processAuditBatch'),s.indexOf('Deno.serve'));
+ assert.match(audit,/p_size:AUDIT_BATCH_SIZE/);
+ assert.match(audit,/prompt,AUDIT_OUTPUT_TOKENS/);
+ assert.ok(audit.indexOf('decode(outcome.response)')<audit.indexOf('ai_finish_full_case_audit_batch'));
+ assert.match(audit,/ai_reset_full_case_audit_batch/);
+ assert.match(audit,/AI_AUDIT_INCOMPLETE_RESPONSE/);
+});
+test('draft section reserves more output and explicit resume increases ceiling',()=>{
+ assert.deepEqual(sectionGenerationPolicy('drafter','high','short',null),{effort:'medium',maxTokens:14000});
+ assert.equal(sectionGenerationPolicy('reviewer','medium','short',null).maxTokens,12000);
+ assert.equal(sectionGenerationPolicy('editor','high','short','AI_INCOMPLETE_RESPONSE').maxTokens,18000);
+});
